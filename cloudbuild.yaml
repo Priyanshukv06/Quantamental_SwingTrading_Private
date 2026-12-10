@@ -46,5 +46,16 @@ steps:
       - '--region'
       - 'asia-south1'
 
+  # 5. Execute the updated Cloud Run Job once immediately (async so build finishes within timeout)
+  - name: 'gcr.io/google.com/cloudsdktool/cloud-sdk'
+    args:
+      - 'gcloud'
+      - 'run'
+      - 'jobs'
+      - 'execute'
+      - 'quantamental-daily'
+      - '--region'
+      - 'asia-south1'
+
 options:
   logging: CLOUD_LOGGING_ONLY

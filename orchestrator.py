@@ -2,8 +2,8 @@
 Pipeline Orchestrator — Runs all scripts in sequence and logs results to BigQuery.
 
 Schedule:
-  - Tue–Fri (8:30 IST): Scripts 1,2,3,4,5,7
-  - Saturday (8:30 IST): Scripts 1,2,3,4,5,6,7
+  - Tue–Fri (1:00 IST): Scripts 1,2,3,4,5,7
+  - Saturday (1:00 IST): Scripts 1,2,3,4,5,6,7
 
 Usage:
   python orchestrator.py                    # Auto-detect day (daily or saturday)

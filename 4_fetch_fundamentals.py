@@ -56,11 +56,25 @@ REQUEST_HEADERS = {
 if not GCP_PROJECT_ID or not BQ_MASTER_STOCKS_TABLE:
     raise ValueError("Missing GCP project or master stock table in .env file.")
 
-bq_client = bigquery.Client(project=GCP_PROJECT_ID)
+def get_bq_client():
+    """Creates a BigQuery client using default credentials."""
+    return bigquery.Client(project=GCP_PROJECT_ID)
 
 # ═══════════════════════════════════════════════════════════════════════════════
 #  DATE MATH & QUARTER CHECK LOGIC
 # ═══════════════════════════════════════════════════════════════════════════════
+def _clean(text): return re.sub(r"[\s\xa0]+", " ", str(text)).strip()
+def _clean_header(text): return re.sub(r"\s*\+\s*$", "", _clean(text))
+
+
+def _clean_period(text):
+    """Strip Screener.in period annotations such as ' (S)' from Period strings."""
+    if text is None:
+        return ""
+    cleaned = _clean(text)
+    return re.sub(r"\s*\([^)]*\)\s*$", "", cleaned).strip()
+
+
 def get_latest_completed_quarter_date():
     now = datetime.now()
     curr_month = now.month
@@ -70,8 +84,9 @@ def get_latest_completed_quarter_date():
     else: return datetime(now.year, 9, 1)
 
 def should_scrape(last_quarter_str):
-    if not last_quarter_str: return True
-    try: last_dt = datetime.strptime(last_quarter_str.strip(), "%b %Y")
+    cleaned = _clean_period(last_quarter_str)
+    if not cleaned: return True
+    try: last_dt = datetime.strptime(cleaned, "%b %Y")
     except ValueError: return True
     latest_q = get_latest_completed_quarter_date()
     months_diff = (latest_q.year - last_dt.year) * 12 + (latest_q.month - last_dt.month)
@@ -80,8 +95,6 @@ def should_scrape(last_quarter_str):
 # ═══════════════════════════════════════════════════════════════════════════════
 #  SCRAPER
 # ═══════════════════════════════════════════════════════════════════════════════
-def _clean(text): return re.sub(r"[\s\xa0]+", " ", text).strip()
-def _clean_header(text): return re.sub(r"\s*\+\s*$", "", _clean(text))
 
 def _fetch_page(url):
     for attempt in range(1, MAX_RETRIES + 1):
@@ -236,7 +249,7 @@ def _scrape_page(soup, symbol, mode_label, url):
 
 def get_last_quarter(data):
     headers = data.get("quarterly_results", {}).get("headers", [])
-    periods = [h for h in headers[1:] if h.strip()] if len(headers) > 1 else []
+    periods = [_clean_period(h) for h in headers[1:] if _clean_period(h)] if len(headers) > 1 else []
     return periods[-1] if periods else ""
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -246,13 +259,20 @@ def _transpose_financial_table(table_data, nse_symbol, bse_code):
     if not table_data or not table_data.get("rows") or len(table_data["headers"]) < 2: return []
     headers, rows = table_data["headers"], table_data["rows"]
     line_items = [row.get(headers[0], row.get("_row_header", "")) for row in rows]
-    records = []
-    for period in headers[1:]:
+    records_by_period = OrderedDict()
+    for raw_period in headers[1:]:
+        period = _clean_period(raw_period)
+        if not period:
+            continue
+        is_exact = _clean(raw_period) == period
+        if period in records_by_period and not is_exact:
+            continue
         record = OrderedDict([("nse_symbol", nse_symbol), ("bse_code", bse_code), ("Period", period)])
         for i, row in enumerate(rows):
-            if i < len(line_items) and line_items[i]: record[line_items[i]] = row.get(period, "")
-        records.append(record)
-    return records
+            if i < len(line_items) and line_items[i]:
+                record[line_items[i]] = row.get(raw_period, "")
+        records_by_period[period] = record
+    return list(records_by_period.values())
 
 def export_combined_to_bq(all_data, client):
     """Pushes data directly to BigQuery tables using dynamic schemas and sanitized columns."""
@@ -398,7 +418,8 @@ def flush_log_to_bq(client, status_records):
 # ═══════════════════════════════════════════════════════════════════════════════
 #  BATCH SCRAPER
 # ═══════════════════════════════════════════════════════════════════════════════
-def batch_scrape(symbols, consolidated=True, delay=REQUEST_DELAY, flush_interval=FLUSH_INTERVAL, resume=True):
+def batch_scrape(symbols, consolidated=True, delay=REQUEST_DELAY, flush_interval=FLUSH_INTERVAL, resume=True, client=None):
+    bq_client = client or get_bq_client()
     existing_status = _load_existing_status(bq_client) if resume else {}
     remaining, skipped_count = [], 0
 
@@ -461,12 +482,13 @@ def main():
     parser.add_argument("--no-resume", action="store_true", help="Force re-scrape ignoring quarter check")
     args = parser.parse_args()
 
+    bq_client = get_bq_client()
     all_symbols = [{"symbol": s.upper(), "company_name": "", "isin": ""} for s in args.symbols] if args.symbols else fetch_all_symbols(bq_client)
     if args.limit > 0: all_symbols = all_symbols[:args.limit]
 
     print(f"\n  Stocks Target: {len(all_symbols)} | Mode: {'Standalone' if args.standalone else 'Consolidated'}")
     print(f"  Delay: {args.delay}s | Flush: every {args.flush} | Resume/Quarter Check: {'Off' if args.no_resume else 'On'}\n")
 
-    batch_scrape(all_symbols, consolidated=not args.standalone, delay=args.delay, flush_interval=args.flush, resume=not args.no_resume)
+    batch_scrape(all_symbols, consolidated=not args.standalone, delay=args.delay, flush_interval=args.flush, resume=not args.no_resume, client=bq_client)
 
 if __name__ == "__main__": main()
