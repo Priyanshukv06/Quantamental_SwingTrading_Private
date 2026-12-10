@@ -20,15 +20,16 @@ steps:
       - '-c'
       - |
         echo "Cleaning up old untagged images..."
-        gcloud artifacts docker images list-tags \
+        gcloud artifacts docker images list \
           asia-south1-docker.pkg.dev/adk-mini-project/quantamental/pipeline \
+          --include-tags \
           --filter="NOT tags:latest" \
-          --format="get(digest)" | while read digest; do
+          --format="value(version)" | while read digest; do
             if [ -n "$digest" ]; then
               echo "Deleting: $digest"
               gcloud artifacts docker images delete \
-                asia-south1-docker.pkg.dev/adk-mini-project/quantamental/pipeline@$digest \
-                --quiet --delete-tags 2>/dev/null || true
+                "asia-south1-docker.pkg.dev/adk-mini-project/quantamental/pipeline@$digest" \
+                --quiet --delete-tags
             fi
         done
         echo "Cleanup complete."
