@@ -1,8 +1,12 @@
 import os
 import time
+import io
+import re
+import zipfile
 import pandas as pd
 from datetime import datetime, timedelta
 from curl_cffi import requests
+import requests as standard_requests
 from google.cloud import bigquery
 from google.api_core.exceptions import NotFound
 from dotenv import load_dotenv
@@ -92,9 +96,82 @@ def push_to_bigquery(raw_df, cleaned_df):
         print(f"Error pushing to BigQuery: {e}")
         raise
 
+def parse_pr_board_meetings(content, archive_date):
+    """Parse the official daily NSE PR bundle's board-meeting text file."""
+    pattern = re.compile(r'^(.+?)\s+([A-Z0-9&.-]+)\s*:\s*(\d{2}-[A-Za-z]{3}-\d{4})\s*:\s*(.+)$')
+    records = []
+    for line in content.decode('latin1').splitlines():
+        line = line.strip()
+        if not line or line.startswith('COMPANY NAME'):
+            continue
+        match = pattern.match(line)
+        if match:
+            company, symbol, meeting_date, purpose = match.groups()
+            records.append({
+                'bm_symbol': symbol,
+                'bm_date': meeting_date,
+                'bm_purpose': purpose,
+                'bm_desc': purpose,
+                'bm_timestamp': archive_date.strftime('%Y-%m-%d'),
+                'sm_name': company,
+            })
+        elif records:
+            # Longer descriptions wrap onto subsequent lines in the PR file.
+            records[-1]['bm_purpose'] += ' ' + line
+            records[-1]['bm_desc'] += ' ' + line
+    return records
+
+
+def fetch_pr_board_meetings(start_date, end_date):
+    """Use NSE's public daily PR archives when its web API rejects Cloud Run."""
+    archive_session = standard_requests.Session()
+    headers = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'}
+    records = []
+    missing_weekdays = []
+    failed_dates = []
+    day = start_date.date()
+    last_day = end_date.date()
+    while day <= last_day:
+        url = f'https://archives.nseindia.com/archives/equities/bhavcopy/pr/PR{day:%d%m%y}.zip'
+        try:
+            response = archive_session.get(url, headers=headers, timeout=15)
+            if response.status_code == 404:
+                if day.weekday() < 5:
+                    missing_weekdays.append(day)
+            else:
+                response.raise_for_status()
+                with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+                    name = next((name for name in archive.namelist()
+                                 if re.fullmatch(r'bm\d{8}\.txt', name, re.I)), None)
+                    if name is None:
+                        failed_dates.append(day)
+                    else:
+                        records.extend(parse_pr_board_meetings(archive.read(name), day))
+        except Exception as error:
+            print(f'--> PR archive failed for {day}: {error}')
+            failed_dates.append(day)
+        day += timedelta(days=1)
+    if missing_weekdays:
+        print(f'--> PR archives absent on {len(missing_weekdays)} weekdays (possible exchange holidays).')
+    if failed_dates:
+        raise RuntimeError(f'NSE PR archive failed on {len(failed_dates)} dates: {failed_dates[:3]}')
+    if not records:
+        raise RuntimeError('NSE PR archive returned no board-meeting records')
+    print(f'--> Recovered {len(records)} board-meeting records from NSE PR archives.')
+    return pd.DataFrame(records)
+
+
 def fetch_raw_data():
     print("Initializing Chrome session for NSE...")
     session = requests.Session(impersonate="chrome")
+    # NSE's web endpoint can reject one TLS/client fingerprint or hostname.
+    # Try only official NSE hosts, with both browser and standard HTTP clients.
+    fetch_variants = [
+        ("www/browser", "www.nseindia.com", session),
+        ("apex/browser", "nseindia.com", requests.Session(impersonate="chrome")),
+        ("apex/standard", "nseindia.com", standard_requests.Session()),
+        ("www/standard", "www.nseindia.com", standard_requests.Session()),
+    ]
 
     base_headers = {
         "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
@@ -167,13 +244,15 @@ def fetch_raw_data():
         
         print(f"Fetching chunk: {str_start} to {str_end}...")
         
-        api_url = f"https://www.nseindia.com/api/corporate-board-meetings?index=equities&from_date={str_start}&to_date={str_end}"
-        
-        retries = 5
+        retries = len(fetch_variants)
         chunk_ok = False
         for attempt in range(retries):
+            variant_name, host, fetch_session = fetch_variants[attempt]
+            api_url = f"https://{host}/api/corporate-board-meetings?index=equities&from_date={str_start}&to_date={str_end}"
+            variant_headers = api_headers.copy()
+            variant_headers["Referer"] = f"https://{host}/companies-listing/corporate-filings-board-meetings"
             try:
-                api_response = session.get(api_url, headers=api_headers, timeout=20)
+                api_response = fetch_session.get(api_url, headers=variant_headers, timeout=20)
                 
                 if api_response.status_code == 200:
                     data = api_response.json()
@@ -195,10 +274,13 @@ def fetch_raw_data():
                     chunk_ok = True
                     break # Success, break out of retry loop
                 else:
-                    print(f"--> Failed chunk (Attempt {attempt+1}/{retries}). Status: {api_response.status_code}")
+                    print(f"--> Failed chunk ({variant_name}, {attempt+1}/{retries}). Status: {api_response.status_code}")
                     if api_response.status_code in [401, 403]:
                         print("Session expired. Attempting to re-warm cookies...")
-                        session.get("https://www.nseindia.com/", headers=base_headers, timeout=15)
+                        try:
+                            fetch_session.get(f"https://{host}/", headers=base_headers, timeout=15)
+                        except Exception as warm_error:
+                            print(f"--> Cookie refresh failed: {warm_error}")
                     time.sleep(3) # Wait before retry
                     
             except Exception as e:
@@ -206,7 +288,12 @@ def fetch_raw_data():
                 time.sleep(3) # Wait before retry
             
         if not chunk_ok:
-            failed_chunks.append((str_start, str_end))
+            print('--> NSE web API unavailable; checking official daily PR archives.')
+            try:
+                new_records.append(fetch_pr_board_meetings(current_start, current_end))
+            except Exception as archive_error:
+                print(f'--> PR fallback failed: {archive_error}')
+                failed_chunks.append((str_start, str_end))
         time.sleep(3)
         current_start = current_end + timedelta(days=1)
 

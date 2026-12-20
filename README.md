@@ -10,7 +10,7 @@
 
 | Layer | Implementation |
 | --- | --- |
-| Sources | NSE listings and archives, public Kite instruments, Screener.in company pages, NSE earnings releases |
+| Sources | NSE listings, UDiFF and PR archives, public Kite instruments, Screener.in company pages, NSE board meetings |
 | Storage | BigQuery for source data, features, metrics, predictions, explanations, and execution logs |
 | Models | Three LightGBM regressors (upside, drawdown, average return) and one risk classifier |
 | Backend | Python 3.13, Docker, Cloud Run Job, Cloud Build configuration |
@@ -29,7 +29,7 @@ flowchart LR
     H[Cloud Build release] --> G
 ```
 
-`orchestrator.py` runs stages 1–5 and 7 in its daily profile; its Saturday profile also runs stage 6. It records per-stage results in `pipeline.execution_log`. Scheduling and source-trigger connections live in GCP settings and should be verified separately.
+`orchestrator.py` runs stages 1–5 and 7 in its daily profile; its Saturday profile also runs stage 6. It records per-stage results in `pipeline.execution_log`. The `asia-south1` Cloud Build trigger is configured outside this repository for `main` pushes that change Python files, `requirements.txt`, `Dockerfile`, or `cloudbuild.yaml`. Scheduler settings also live in GCP.
 
 | Stage | Script | Purpose |
 | --- | --- | --- |
@@ -94,7 +94,7 @@ Open `http://localhost:3000`. Credential sign-in reads `frontend/src/data/users.
 
 ## Release and cost
 
-`cloudbuild.yaml` builds and pushes `pipeline:latest`, deletes older untagged versions, updates the `quantamental-daily` Cloud Run Job, then starts an execution. **A Git push alone does not invoke Cloud Build without an external trigger.** Preserve registry cleanup behavior and check storage before release: two full images can temporarily exceed Artifact Registry's 0.5 GiB-month billing-account allowance. See [operations](docs/OPERATIONS.md).
+`cloudbuild.yaml` builds and pushes `pipeline:latest`, deletes older untagged versions, updates the `quantamental-daily` Cloud Run Job, then starts an execution. The external **regional `asia-south1` trigger** runs this workflow for qualifying `main` pushes. Preserve registry cleanup behavior and check storage before release: two full images can temporarily exceed Artifact Registry's 0.5 GiB-month billing-account allowance, and unreferenced layers are removed by a daily background process. See [operations](docs/OPERATIONS.md).
 
 ## Evaluation limits
 

@@ -265,6 +265,26 @@ def get_last_quarter(data):
     periods = [_clean_period(h) for h in headers[1:] if _clean_period(h)] if len(headers) > 1 else []
     return periods[-1] if periods else ""
 
+def unique_bq_columns(columns):
+    """Keep distinct source fields when their labels normalize to the same BQ name."""
+    seen = set()
+    result = []
+    for original in columns:
+        cleaned = re.sub(r'[^a-zA-Z0-9_]', '_', str(original))
+        cleaned = re.sub(r'_+', '_', cleaned).strip('_') or 'field'
+        if cleaned[0].isdigit():
+            cleaned = '_' + cleaned
+        cleaned = cleaned[:300]
+        candidate = cleaned
+        suffix = 2
+        while candidate.lower() in seen:
+            ending = f'_{suffix}'
+            candidate = cleaned[:300 - len(ending)] + ending
+            suffix += 1
+        seen.add(candidate.lower())
+        result.append(candidate)
+    return result
+
 # ═══════════════════════════════════════════════════════════════════════════════
 #  DIRECT BIGQUERY EXPORTER (Replaces CSV Logic)
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -308,19 +328,6 @@ def export_combined_to_bq(all_data, client):
         ("shareholding_yearly", "shareholding_yearly"),
     ]
     
-    # Helper function to clean column names for BigQuery
-    def clean_bq_col(col_name):
-        # Replace non-alphanumeric characters with underscores
-        cleaned = re.sub(r'[^a-zA-Z0-9_]', '_', str(col_name))
-        # Collapse multiple underscores into one
-        cleaned = re.sub(r'_+', '_', cleaned)
-        # Strip leading/trailing underscores
-        cleaned = cleaned.strip('_')
-        # BigQuery columns cannot start with a number, prepend an underscore if they do
-        if cleaned and cleaned[0].isdigit():
-            cleaned = '_' + cleaned
-        return cleaned
-
     for table_name, key in exports:
         records = []
         if key in ("_ci", "_kr"):
@@ -350,8 +357,9 @@ def export_combined_to_bq(all_data, client):
         
         df = pd.DataFrame(records)
         
-        # --- THE FIX: Sanitize all column headers before BigQuery interactions ---
-        df.columns = [clean_bq_col(c) for c in df.columns]
+        # Distinct Screener labels can normalize to the same BQ field. Preserve
+        # both values with stable suffixes instead of sending duplicate fields.
+        df.columns = unique_bq_columns(df.columns)
         
         table_id = f"{GCP_PROJECT_ID}.{BQ_DATASET}.{table_name}"
         
@@ -372,8 +380,8 @@ def export_combined_to_bq(all_data, client):
                 client.copy_table(staging_id, table_id).result()
             else:
                 staged = client.get_table(staging_id)
-                known = {field.name for field in destination.schema}
-                additions = [field for field in staged.schema if field.name not in known]
+                known = {field.name.lower() for field in destination.schema}
+                additions = [field for field in staged.schema if field.name.lower() not in known]
                 if additions:
                     destination.schema = list(destination.schema) + additions
                     client.update_table(destination, ["schema"])

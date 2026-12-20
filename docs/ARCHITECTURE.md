@@ -26,4 +26,4 @@ The orchestrator chooses a daily profile with stages 1–5 and 7, or a Saturday 
 
 The frontend is a separate Next.js application. Its API routes query BigQuery on the server; users do not connect directly to BigQuery from their browsers. NextAuth credential sign-in gates the terminal routes. Watchlist and saved screener preset routes use BigQuery-backed user data.
 
-The Cloud Build file describes a *release action*: build and push `pipeline:latest`, remove old untagged images, update the Cloud Run Job, and execute it once. It does not create a GitHub push trigger. External scheduling, access control, billing, and Vercel deployment settings must be checked in their respective consoles.
+The Cloud Build file describes a *release action*: build and push `pipeline:latest`, remove old untagged images, update the Cloud Run Job, and execute it once. A regional `asia-south1` Cloud Build trigger is configured outside the repository for qualifying `main` pushes. External scheduling, access control, billing, and Vercel deployment settings must be checked in their respective consoles.

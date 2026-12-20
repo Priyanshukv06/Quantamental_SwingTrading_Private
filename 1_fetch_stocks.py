@@ -59,6 +59,45 @@ def fetch_nse_data():
                 print(f"Warning: NSE fetch failed: {e}")
                 if attempt < 1:
                     time.sleep(2 ** attempt)
+    print('NSE equity-list CSV unavailable; trying the official UDiFF daily bhavcopy.')
+    return fetch_nse_udiff_data()
+
+def fetch_nse_udiff_data():
+    """Recover symbol, name and ISIN from the official NSE daily cash-market file."""
+    series_priority = {'EQ': 0, 'BE': 1, 'BZ': 2, 'SM': 3, 'ST': 4}
+    for days_back in range(7):
+        trading_day = datetime.datetime.now() - datetime.timedelta(days=days_back)
+        url = ("https://archives.nseindia.com/content/cm/"
+               f"BhavCopy_NSE_CM_0_0_0_{trading_day:%Y%m%d}_F_0000.csv.zip")
+        try:
+            response = requests.get(url, timeout=15)
+            if response.status_code != 200:
+                continue
+            with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+                csv_name = next((name for name in archive.namelist() if name.lower().endswith('.csv')), None)
+                if csv_name is None:
+                    continue
+                df = pd.read_csv(archive.open(csv_name), low_memory=False)
+            required = {'TckrSymb', 'SctySrs', 'ISIN', 'FinInstrmNm'}
+            if not required.issubset(df.columns):
+                raise ValueError(f'UDiFF columns missing: {required - set(df.columns)}')
+            df = df[df['SctySrs'].isin(series_priority)].copy()
+            df = df[df['ISIN'].astype(str).str.startswith(('INE', 'IN9'))]
+            df['series_priority'] = df['SctySrs'].map(series_priority)
+            df = df.sort_values('series_priority').drop_duplicates('TckrSymb')
+            nse_df = df[['TckrSymb', 'FinInstrmNm', 'ISIN']].rename(columns={
+                'TckrSymb': 'nse_symbol', 'FinInstrmNm': 'company_name', 'ISIN': 'isin'})
+            nse_df['nse_symbol'] = nse_df['nse_symbol'].astype(str).str.strip()
+            nse_df['company_name'] = nse_df['company_name'].astype(str).str.strip()
+            nse_df['listing_date'] = pd.NaT
+            nse_df['is_on_nse'] = True
+            if len(nse_df) < 1000:
+                raise ValueError(f'UDiFF equity universe unexpectedly small: {len(nse_df)}')
+            nse_df.attrs['source'] = 'udiff'
+            print(f'-> Recovered {len(nse_df)} NSE symbols from UDiFF {trading_day:%Y-%m-%d}')
+            return nse_df
+        except Exception as error:
+            print(f'Warning: UDiFF fetch failed for {trading_day:%Y-%m-%d}: {error}')
     return pd.DataFrame()
 
 def fetch_bse_data():
@@ -198,6 +237,20 @@ if __name__ == "__main__":
 
     if nse_data.empty:
         raise RuntimeError("NSE data fetching failed. Cannot perform left join without primary NSE data.")
+    if nse_data.attrs.get('source') == 'udiff':
+        # Daily bhavcopy does not carry the original listing date. Retain dates
+        # from the existing master for known symbols instead of overwriting them.
+        prior_client = bigquery.Client(project=GCP_PROJECT_ID)
+        try:
+            previous_dates = prior_client.query(f"""
+                SELECT nse_symbol, listing_date
+                FROM `{GCP_PROJECT_ID}.{BQ_DATASET_TABLE}`
+            """).to_dataframe()
+        except NotFound:
+            previous_dates = pd.DataFrame(columns=['nse_symbol', 'listing_date'])
+        nse_data = nse_data.merge(previous_dates, on='nse_symbol', how='left', suffixes=('', '_previous'))
+        nse_data['listing_date'] = nse_data['listing_date'].combine_first(nse_data['listing_date_previous'])
+        nse_data = nse_data.drop(columns=['listing_date_previous'])
     if bse_data.empty:
         print("BSE source unavailable; preserving the previous BSE mapping from BigQuery.")
         client = bigquery.Client(project=GCP_PROJECT_ID)

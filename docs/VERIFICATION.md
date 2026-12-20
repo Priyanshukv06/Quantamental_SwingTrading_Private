@@ -14,6 +14,12 @@ This record summarizes the isolated seven-stage check performed before this docu
 
 Five focused failure-path tests, Python syntax checks, Docker imports, and a duplicate image build passed. In the release checkout, `npm run lint`, `npx tsc --noEmit`, and `npm run build` passed after targeted frontend repairs. The build no longer calls BigQuery while pre-rendering the screener route. These counts are a snapshot of the sources and BigQuery view at test time; they are not permanent output targets. The original project checkout remained unchanged during this check.
 
+## First production run and corrective tests
+
+The first automatic regional Cloud Build for commit `bd9102e` succeeded, but its Cloud Run execution failed three stages: stock-list source 403, a fundamentals BigQuery field collision, and board-meeting API 403. Indices, technical prices, and prediction generation succeeded; prediction stage wrote 50 rows and 5,000 SHAP rows. The overall job correctly reported failure.
+
+The follow-up candidate adds an official NSE UDiFF stock-list fallback, unique BigQuery field names for Screener metric collisions, and an official NSE PR board-meeting fallback. With web sources forcibly returning 403 and all writes intercepted, the stock stage prepared **1,536** rows; the earnings stage prepared **143,397 raw** and **102,185 cleaned** rows. A three-company fundamentals run reached its intercepted export paths. Seven local regression tests passed. These tests still do not prove production writes.
+
 ## Release gates still requiring observation
 
 - A production build/push/storage peak that remains inside the user's cost constraint.

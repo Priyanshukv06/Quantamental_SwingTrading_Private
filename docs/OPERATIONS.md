@@ -14,13 +14,13 @@
 
 The committed `cloudbuild.yaml` builds `pipeline:latest`, pushes it to `asia-south1-docker.pkg.dev/adk-mini-project/quantamental`, deletes old untagged versions, updates `quantamental-daily` in `asia-south1`, and starts one run. This behavior is intentionally documented, not altered. The update and execution affect production data.
 
-There is no Cloud Build trigger configuration in this repository. A source push deploys the backend only if an external trigger is configured. Confirm it through `gcloud builds triggers list` before relying on push automation. Vercel Git deployment is also an external setting.
+The Cloud Build trigger is external to this repository and configured in **`asia-south1`**. It watches `main` and includes `*.py`, `requirements.txt`, `Dockerfile`, and `cloudbuild.yaml`; a documentation-only push does not match those file filters. Inspect it with `gcloud builds triggers list --region=asia-south1` (the default/global listing will miss it). Vercel Git deployment is a separate external setting.
 
 Before a manual `gcloud builds submit`, check:
 
 - Current repository size (`gcloud artifacts repositories list --location=asia-south1`) and existing image versions.
 - Whether the new build reuses existing image layers. Cleanup occurs **after** push, so it cannot prevent a temporary storage peak if the new layers are duplicated.
-- Artifact Registry's free storage is 0.5 GiB-month per billing account, shared with other repositories. Cloud Build, Cloud Run, BigQuery, and Cloud Storage have separate billing rules.
+- Artifact Registry's free storage is 0.5 GiB-month per billing account, shared with other repositories. Deleting image versions does not immediately delete unreferenced layers; Artifact Registry removes those layers daily. Cloud Build, Cloud Run, BigQuery, and Cloud Storage have separate billing rules.
 - The current job revision and a rollback plan. Cleanup can remove an older image before the new job proves healthy.
 
 After release, inspect the Cloud Build result, Artifact Registry versions/size, Cloud Run execution status and logs, the expected BigQuery rows, and the Vercel terminal. A successful build or asynchronous job launch alone does not establish successful ingestion or inference.
