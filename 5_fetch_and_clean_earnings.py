@@ -4,6 +4,7 @@ import pandas as pd
 from datetime import datetime, timedelta
 from curl_cffi import requests
 from google.cloud import bigquery
+from google.api_core.exceptions import NotFound
 from dotenv import load_dotenv
 
 # --- CONFIGURATION ---
@@ -35,7 +36,7 @@ def get_master_companies():
             return df[['nse_symbol', 'company_name']]
     except Exception as e:
         print(f"Error fetching from BigQuery: {e}")
-        return pd.DataFrame(columns=['nse_symbol', 'company_name'])
+        raise
 
 def ensure_bq_dataset_exists(client):
     dataset_id = f"{GCP_PROJECT_ID}.{BQ_DATASET}"
@@ -89,6 +90,7 @@ def push_to_bigquery(raw_df, cleaned_df):
             
     except Exception as e:
         print(f"Error pushing to BigQuery: {e}")
+        raise
 
 def fetch_raw_data():
     print("Initializing Chrome session for NSE...")
@@ -105,11 +107,9 @@ def fetch_raw_data():
     try:
         home_response = session.get("https://www.nseindia.com/", headers=base_headers, timeout=15)
         if home_response.status_code != 200:
-            print("Failed to access NSE homepage. Exiting.")
-            return None
+            print(f"NSE homepage returned {home_response.status_code}; trying the data API directly.")
     except Exception as e:
-        print(f"Error connecting to base URL: {e}")
-        return None
+        print(f"NSE homepage unavailable ({e}); trying the data API directly.")
 
     time.sleep(2) 
 
@@ -139,8 +139,8 @@ def fetch_raw_data():
                 existing_df = existing_df.drop(columns=['parsed_date'])
         else:
             start_date = datetime(2015, 1, 1)
-    except Exception as e:
-        print(f"Table not found or error reading from BQ (This is normal for first run): {e}")
+    except NotFound as e:
+        print(f"Raw earnings table does not exist yet: {e}")
         start_date = datetime(2015, 1, 1)
 
     end_date = datetime.now()
@@ -155,6 +155,7 @@ def fetch_raw_data():
     print(f"Starting extraction from {start_date.strftime('%Y-%m-%d')} to {end_date.strftime('%Y-%m-%d')}...")
 
     new_records = []
+    failed_chunks = []
 
     while current_start < end_date:
         current_end = current_start + timedelta(days=step_days)
@@ -169,6 +170,7 @@ def fetch_raw_data():
         api_url = f"https://www.nseindia.com/api/corporate-board-meetings?index=equities&from_date={str_start}&to_date={str_end}"
         
         retries = 5
+        chunk_ok = False
         for attempt in range(retries):
             try:
                 api_response = session.get(api_url, headers=api_headers, timeout=20)
@@ -190,6 +192,7 @@ def fetch_raw_data():
                             print("--> No earnings records found in this chunk.")
                     else:
                         print("--> No data returned for this period.")
+                    chunk_ok = True
                     break # Success, break out of retry loop
                 else:
                     print(f"--> Failed chunk (Attempt {attempt+1}/{retries}). Status: {api_response.status_code}")
@@ -202,8 +205,13 @@ def fetch_raw_data():
                 print(f"--> Error fetching chunk (Attempt {attempt+1}/{retries}): {e}")
                 time.sleep(3) # Wait before retry
             
+        if not chunk_ok:
+            failed_chunks.append((str_start, str_end))
         time.sleep(3)
         current_start = current_end + timedelta(days=1)
+
+    if failed_chunks:
+        raise RuntimeError(f"NSE earnings fetch failed for {len(failed_chunks)} date chunks: {failed_chunks[:3]}; existing BigQuery tables preserved")
 
     if new_records:
         new_df = pd.concat(new_records, ignore_index=True)
@@ -341,9 +349,10 @@ if __name__ == "__main__":
     print("--- 🚀 NSE Earnings Fetch & Clean Pipeline Started ---")
     master_df = get_master_companies()
     raw_df = fetch_raw_data()
-    cleaned_df = None
-    if raw_df is not None:
-        cleaned_df = generate_cleaned_data(raw_df, master_df)
-        
+    if raw_df is None or raw_df.empty:
+        raise RuntimeError("NSE earnings fetch returned no usable data; existing BigQuery tables were preserved")
+    cleaned_df = generate_cleaned_data(raw_df, master_df)
+    if cleaned_df is None or cleaned_df.empty:
+        raise RuntimeError("NSE earnings cleaning returned no rows; existing BigQuery tables were preserved")
     push_to_bigquery(raw_df, cleaned_df)
     print("--- 🎉 Process Complete ---")

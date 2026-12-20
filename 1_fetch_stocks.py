@@ -1,9 +1,11 @@
 import os
 import pandas as pd
 import requests
+from curl_cffi import requests as browser_requests
 import zipfile
 import io
 import datetime
+import time
 from dotenv import load_dotenv
 
 # 1. Load environment variables
@@ -17,36 +19,47 @@ if not GCP_PROJECT_ID or not BQ_DATASET_TABLE:
 
 def fetch_nse_data():
     """Fetches and cleans pure NSE stock data."""
-    url = "https://archives.nseindia.com/content/equities/EQUITY_L.csv"
+    urls = [
+        "https://archives.nseindia.com/content/equities/EQUITY_L.csv",
+        "https://nsearchives.nseindia.com/content/equities/EQUITY_L.csv",
+    ]
     headers = {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
         'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'
     }
     
-    try:
-        print("Fetching master list from NSE...")
-        response = requests.get(url, headers=headers, timeout=10)
-        response.raise_for_status() 
+    for url in urls:
+        for client_name in ("standard", "browser"):
+          for attempt in range(2):
+            try:
+                print(f"Fetching master list from NSE ({url}, {client_name}, attempt {attempt + 1}/2)...")
+                if client_name == "browser":
+                    response = browser_requests.get(url, headers=headers, timeout=15, impersonate="chrome")
+                else:
+                    response = requests.get(url, headers=headers, timeout=15)
+                response.raise_for_status()
+                df = pd.read_csv(io.StringIO(response.text))
+                df.columns = df.columns.str.strip()
 
-        raw_data = io.StringIO(response.text)
-        df = pd.read_csv(raw_data)
-        df.columns = df.columns.str.strip()
-        
-        nse_df = df[['SYMBOL', 'NAME OF COMPANY', 'ISIN NUMBER', 'DATE OF LISTING']].copy()
-        nse_df = nse_df.rename(columns={
-            'SYMBOL': 'nse_symbol',
-            'NAME OF COMPANY': 'company_name',
-            'ISIN NUMBER': 'isin',
-            'DATE OF LISTING': 'listing_date'
-        })
-        
-        nse_df = nse_df[nse_df['isin'].astype(str).str.startswith(('INE', 'IN9'))]
-        nse_df['listing_date'] = pd.to_datetime(nse_df['listing_date'], format='%d-%b-%Y', errors='coerce').dt.date
-        nse_df['is_on_nse'] = True
-        return nse_df
-    except Exception as e:
-        print(f"Warning: Failed to fetch NSE data. Error: {e}")
-        return pd.DataFrame()
+                nse_df = df[['SYMBOL', 'NAME OF COMPANY', 'ISIN NUMBER', 'DATE OF LISTING']].copy()
+                nse_df = nse_df.rename(columns={
+                    'SYMBOL': 'nse_symbol',
+                    'NAME OF COMPANY': 'company_name',
+                    'ISIN NUMBER': 'isin',
+                    'DATE OF LISTING': 'listing_date'
+                })
+
+                nse_df = nse_df[nse_df['isin'].astype(str).str.startswith(('INE', 'IN9'))]
+                nse_df['listing_date'] = pd.to_datetime(nse_df['listing_date'], format='%d-%b-%Y', errors='coerce').dt.date
+                nse_df['is_on_nse'] = True
+                if len(nse_df) < 1000:
+                    raise ValueError(f"NSE list unexpectedly small: {len(nse_df)} rows")
+                return nse_df
+            except Exception as e:
+                print(f"Warning: NSE fetch failed: {e}")
+                if attempt < 1:
+                    time.sleep(2 ** attempt)
+    return pd.DataFrame()
 
 def fetch_bse_data():
     """Fetches and cleans pure BSE stock data."""
@@ -62,8 +75,12 @@ def fetch_bse_data():
     
     try:
         print("Fetching master list from BSE...")
-        response = requests.get(url, headers=bse_headers, timeout=15)
-        response.raise_for_status()
+        try:
+            response = requests.get(url, headers=bse_headers, timeout=15)
+            response.raise_for_status()
+        except requests.RequestException:
+            response = browser_requests.get(url, headers=bse_headers, timeout=20, impersonate="chrome")
+            response.raise_for_status()
         
         bse_json = response.json()
         if not bse_json:
@@ -88,6 +105,9 @@ def fetch_bse_data():
         
         bse_df = bse_df[bse_df['isin'].astype(str).str.startswith(('INE', 'IN9'))]
         bse_df = bse_df[['bse_symbol', 'company_name_bse', 'isin']].copy()
+        bse_df = bse_df.drop_duplicates(subset=['isin'])
+        if len(bse_df) < 500:
+            raise ValueError(f"BSE list unexpectedly small: {len(bse_df)} rows")
         bse_df['is_on_bse'] = True
         return bse_df
         
@@ -115,6 +135,8 @@ def fetch_official_nse_market_cap():
         
         try:
             response = requests.get(zip_url, headers=headers, timeout=10)
+            if response.status_code in (401, 403):
+                response = browser_requests.get(zip_url, headers=headers, timeout=15, impersonate="chrome")
             if response.status_code == 200:
                 print(f"-> Successfully located PR file for {target_date.strftime('%d-%b-%Y')}")
                 
@@ -156,24 +178,45 @@ def fetch_official_nse_market_cap():
     print("Failed to find a valid PR Zip file in the last 5 days.")
     return pd.DataFrame()
 
+
+def validate_master_size(current_count, previous_count):
+    """Refuse to replace the master table after an implausible source drop."""
+    minimum_count = max(500, int(previous_count * 0.8))
+    if current_count < minimum_count:
+        raise RuntimeError(
+            f"Filtered stock list unexpectedly small ({current_count} < {minimum_count}); "
+            "preserving existing table"
+        )
+
 # --- MAIN EXECUTION ---
 if __name__ == "__main__":
+    from google.api_core.exceptions import NotFound
+    from google.cloud import bigquery
+
     nse_data = fetch_nse_data()
     bse_data = fetch_bse_data()
 
     if nse_data.empty:
         raise RuntimeError("NSE data fetching failed. Cannot perform left join without primary NSE data.")
+    if bse_data.empty:
+        print("BSE source unavailable; preserving the previous BSE mapping from BigQuery.")
+        client = bigquery.Client(project=GCP_PROJECT_ID)
+        try:
+            bse_data = client.query(f"""
+                SELECT isin, bse_symbol, is_on_bse
+                FROM `{GCP_PROJECT_ID}.{BQ_DATASET_TABLE}`
+                WHERE isin IS NOT NULL
+            """).to_dataframe().drop_duplicates(subset=['isin'])
+        except NotFound as e:
+            raise RuntimeError("BSE unavailable and no previous master table exists") from e
+        if bse_data.empty:
+            raise RuntimeError("BSE unavailable and the previous BSE mapping is empty")
 
     print("\nMerging datasets on ISIN (Left Join on NSE)...")
     
-    if not bse_data.empty:
-        merged_df = pd.merge(nse_data, bse_data, on='isin', how='left')
-        if 'company_name_bse' in merged_df.columns:
-            merged_df = merged_df.drop(columns=['company_name_bse'])
-    else:
-        merged_df = nse_data
-        merged_df['bse_symbol'] = None
-        merged_df['is_on_bse'] = False
+    merged_df = pd.merge(nse_data, bse_data, on='isin', how='left')
+    if 'company_name_bse' in merged_df.columns:
+        merged_df = merged_df.drop(columns=['company_name_bse'])
 
     merged_df['is_on_nse'] = True 
     merged_df['is_on_bse'] = merged_df['is_on_bse'].fillna(False)
@@ -182,17 +225,22 @@ if __name__ == "__main__":
 
     # --- OFFICIAL MARKET CAP FILTERING ---
     market_cap_df = fetch_official_nse_market_cap()
+    if market_cap_df.empty:
+        raise RuntimeError("Market-cap source unavailable; preserving the existing stock master table")
     
-    if not market_cap_df.empty:
-        merged_df = pd.merge(merged_df, market_cap_df, on='nse_symbol', how='left')
-        merged_df['market_cap_cr'] = merged_df['market_cap_cr'].fillna(0)
-        
-        # Apply the >= 1000 Cr Filter
-        merged_df = merged_df[merged_df['market_cap_cr'] >= 1000].copy()
-        print(f"Total stocks remaining AFTER applying >= 1000 Cr Market Cap filter: {len(merged_df)}")
-    else:
-        print("Market cap data could not be joined. Uploading unfiltered data.")
-        merged_df['market_cap_cr'] = 0.0
+    merged_df = pd.merge(merged_df, market_cap_df, on='nse_symbol', how='left')
+    merged_df['market_cap_cr'] = merged_df['market_cap_cr'].fillna(0)
+
+    # Apply the >= 1000 Cr Filter
+    merged_df = merged_df[merged_df['market_cap_cr'] >= 1000].copy()
+    print(f"Total stocks remaining AFTER applying >= 1000 Cr Market Cap filter: {len(merged_df)}")
+
+    client = bigquery.Client(project=GCP_PROJECT_ID)
+    try:
+        previous_count = client.get_table(f"{GCP_PROJECT_ID}.{BQ_DATASET_TABLE}").num_rows
+    except NotFound:
+        previous_count = 0
+    validate_master_size(len(merged_df), previous_count)
 
     # --- UPLOAD TO BIGQUERY ---
     print(f"\nPushing data to BigQuery table: {BQ_DATASET_TABLE}...")
@@ -218,3 +266,4 @@ if __name__ == "__main__":
         print("Success! The BigQuery table has been fully overridden with native Exchange Market Cap data.")
     except Exception as e:
         print(f"BigQuery upload failed: {e}")
+        raise

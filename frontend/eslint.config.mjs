@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    "check*.js",
+    "setup_watchlists*.js",
   ]),
 ]);
 

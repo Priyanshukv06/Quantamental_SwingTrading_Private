@@ -1,121 +1,110 @@
 # Quantamental Swing Trading Terminal
 
-🔗 **[Live Terminal](https://quantamental-swing-trading-private.vercel.app/)**
+**An Indian equity research pipeline with an interactive prediction terminal.** Seven Python stages collect market and company data, prepare quarterly training rows, fit LightGBM models, and publish predictions to BigQuery. A Next.js application presents results through a dashboard, screener, stock pages, watchlists, and a pipeline monitor.
 
-![Python](https://img.shields.io/badge/python-3.13-blue.svg)
-![Next.js](https://img.shields.io/badge/Next.js-16.2-black.svg)
-![GCP](https://img.shields.io/badge/Google%20Cloud-BigQuery%20%7C%20Cloud%20Run-1a73e8.svg)
+[Live terminal](https://quantamental-swing-trading-private.vercel.app/) · [Architecture](docs/ARCHITECTURE.md) · [Modeling and limitations](docs/MODELING.md)
 
-An end-to-end algorithmic and discretionary trading ecosystem that fuses quantitative machine learning models with fundamental data scraping. It consists of an automated Python-based data collection and ML pipeline deployed on Google Cloud Platform (GCP) and a modern Next.js dashboard deployed on Vercel.
+> **Status:** The seven stages were exercised in an isolated Docker build against public sources and read-only BigQuery data. All cloud writes were intercepted during verification. This repository has no trading execution engine or realized-return backtest. Predictions are research outputs, not investment advice.
 
----
+## At a glance
 
-## 📖 Table of Contents
-- [Project Overview](#project-overview)
-- [Architecture & Tech Stack](#architecture--tech-stack)
-- [Data Collection & ML Pipeline](#data-collection--ml-pipeline)
-- [Frontend Terminal](#frontend-terminal)
-- [Cloud Deployment (GCP & Vercel)](#cloud-deployment-gcp--vercel)
-- [Setup & Installation](#setup--installation)
+| Layer | Implementation |
+| --- | --- |
+| Sources | NSE listings and archives, public Kite instruments, Screener.in company pages, NSE earnings releases |
+| Storage | BigQuery for source data, features, metrics, predictions, explanations, and execution logs |
+| Models | Three LightGBM regressors (upside, drawdown, average return) and one risk classifier |
+| Backend | Python 3.13, Docker, Cloud Run Job, Cloud Build configuration |
+| Frontend | Next.js 16, React 19, TypeScript, CSS Modules, NextAuth credentials, server-side BigQuery queries |
 
----
+## Architecture
 
-<a id="project-overview"></a>
-## 🎯 Project Overview
+```mermaid
+flowchart LR
+    A[Market and company sources] --> B[Seven Python stages]
+    B --> C[(BigQuery)]
+    B --> D[Cloud Storage evaluation plots]
+    C --> E[Next.js API routes]
+    E --> F[Dashboard / Screener / Stock / Watchlist / Monitor]
+    G[Cloud Run Job] --> B
+    H[Cloud Build release] --> G
+```
 
-This repository houses two primary systems:
-1. **The Engine (Backend):** A 7-stage Python pipeline that fetches live stock data from the NSE/BSE, scrapes deep fundamental metrics from financial portals, cleans the data, trains predictive Machine Learning models on weekends, and generates daily swing trading predictions.
-2. **The Terminal (Frontend):** A Next.js web application that connects directly to the resulting BigQuery datasets to provide an interactive dashboard, a real-time fundamental screener, and user-authenticated watchlists.
+`orchestrator.py` runs stages 1–5 and 7 in its daily profile; its Saturday profile also runs stage 6. It records per-stage results in `pipeline.execution_log`. Scheduling and source-trigger connections live in GCP settings and should be verified separately.
 
----
+| Stage | Script | Purpose |
+| --- | --- | --- |
+| 1 | `1_fetch_stocks.py` | Build the eligible equity universe in `stocks.all_listed_stocks`. |
+| 2 | `2_fetch_indices.py` | Refresh NSE/BSE index instruments in `stocks.indices`. |
+| 3 | `3_fetch_technicals.py` | Update stock price history and refresh logs; downstream BigQuery views calculate technical and ranking inputs. |
+| 4 | `4_fetch_fundamentals.py` | Parse company statements into `fundamentals`. |
+| 5 | `5_fetch_and_clean_earnings.py` | Collect and normalize earnings and board meeting records. |
+| 6 | `6_model_train.py` | Evaluate models chronologically; write metrics and upload plots. |
+| 7 | `7_model_prediction.py` | Fit on concluded quarters; predict the latest quarter; write changed predictions and SHAP explanations. |
 
-<a id="architecture--tech-stack"></a>
-## ⚙️ Architecture & Tech Stack
+Details: [pipeline and sources](docs/PIPELINE.md), [architecture](docs/ARCHITECTURE.md).
 
-### Data Pipeline & Machine Learning
-* **Language:** Python 3.13
-* **Libraries:** `pandas`, `requests`, `beautifulsoup4`, `scikit-learn`
-* **Data Storage:** Google Cloud BigQuery 
-* **Orchestration:** Custom Python `orchestrator.py`
+## Terminal tour
 
-### Frontend Application
-* **Framework:** Next.js (App Router, Server Components)
-* **Language:** TypeScript
-* **Styling:** CSS Modules / Vanilla CSS
-* **Authentication:** NextAuth.js
-* **Database Client:** `@google-cloud/bigquery` (Serverless API Routes)
+The terminal is access controlled. These screens are implemented in `frontend/src/app/(dashboard)`:
 
-### Infrastructure & DevOps
-* **GCP:** Cloud Run Jobs, Cloud Build, Artifact Registry, Cloud Scheduler, Cloud Logging
-* **Vercel:** Edge Network Web Hosting
+![Illustrative terminal screen map showing navigation, summary cards, screener filters, and results](docs/assets/terminal-screen-map.svg)
 
----
+*Illustrative component map based on the implemented UI; private account data and live predictions are intentionally omitted.*
 
-<a id="data-collection--ml-pipeline"></a>
-## 📊 Data Collection & ML Pipeline
+| Screen | What you can do |
+| --- | --- |
+| **Dashboard** (`/dashboard`) | Review analyzed-stock count, passing picks, average predicted upside, last successful run, and top picks. |
+| **Screener** (`/screener`) | Apply prediction and sector filters, sort results, toggle percentage/price display, and save filter presets. |
+| **Stock detail** (`/stock/[symbol]`) | Inspect one stock's predictions and available supporting charts/explanations. |
+| **Watchlist** (`/watchlist`) | Organize tracked symbols in named watchlists. |
+| **Model Monitor** (`/monitor`) | Review pipeline statuses and model-related outputs. |
 
-The data ingestion pipeline is managed by `orchestrator.py`, which sequences the following scripts. The orchestrator automatically detects the day of the week to execute the correct profile (daily predictions vs. weekly model retraining).
+### Screen a stock
 
-1. **`1_fetch_stocks.py`**: Fetches the master list of equities directly from the NSE and BSE APIs. Cleans the data to ensure only pure corporate stocks (filtering out ETFs, etc.) are kept and initializes the BigQuery `stocks.all_listed_stocks` table.
-2. **`2_fetch_indices.py`**: Gathers broader market index data to be used as macroeconomic features for the ML model.
-3. **`3_fetch_technicals.py`**: Downloads historical price and volume data, calculating technical indicators (Moving Averages, RSI, MACD).
-4. **`4_fetch_fundamentals.py`**: A highly resilient web scraper fetching fundamentals data from various sources. It pulls down detailed P&L, Balance Sheets, Cash Flows, and Ratios. Features include:
-   * **Smart Resumption:** Checks the latest available quarter in BigQuery to avoid redundant scraping.
-   * **Dynamic Schemas:** Uses BigQuery's `ALLOW_FIELD_ADDITION` to automatically map new fundamental column headers (e.g., Bank-specific metrics) into the database on the fly.
-5. **`5_fetch_and_clean_earnings.py`**: Normalizes and structures quarterly earnings data into standardized ML features.
-6. **`6_model_train.py`**: (Runs exclusively on Saturdays). Fetches the aggregated dataset from BigQuery, performs feature engineering, and trains the machine learning models using expanding window validation (train on t=1 to t=k, validate on t=k+1, train on t=1 to t=k+1, validate on t=k+2, and so on..).
-7. **`7_model_prediction.py`**: Retrains the model on whole data using the tuned hyperparameters so as to preserve the recency of data and predicting the maximum possible upside, drawdown and average price until the next earnings date
+1. Sign in and open **Screener** from the sidebar.
+2. Set minimum predicted upside and average target, maximum risk probability and drawdown, minimum reward/risk ratio, and optional sector L2/L3.
+3. Select **Run Screen**. Click a column heading to sort or a symbol to open its detail page.
+4. Save the criteria as a named preset if useful. The initial criteria are **20% upside, 5% average target, and 50% maximum risk probability**.
 
-All pipeline executions, including durations, success/failure statuses, and error tracebacks, are persistently logged to a BigQuery table (`pipeline.execution_log`).
+The browser applies these criteria to the latest rows returned by `/api/screener`. The values are model estimates. See the [terminal and filter guide](docs/TERMINAL.md) for exact field behavior.
 
----
+## Local setup
 
-<a id="frontend-terminal"></a>
-## 💻 Frontend Terminal
+Prerequisites: Python 3.13, a Node.js version supported by Next.js 16, and a GCP identity with access to the configured BigQuery datasets. Stage 6 also needs Cloud Storage permission. This repository does not provision cloud resources.
 
-The Next.js frontend (`/frontend`) acts as the user interface for the trading strategy. 
+```powershell
+# Backend dependencies
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+python orchestrator.py --help
+```
 
-* **Dashboard (`/dashboard`):** Displays the latest ML predictions, risk flags, and potential upside.
-* **Screener (`/screener`):** A dynamic query engine allowing users to filter the entire Indian stock market based on the fundamental data collected in step 4 (e.g., P/E Ratios, Market Cap, Debt-to-Equity).
-* **Watchlists (`/watchlist`):** Users can authenticate and maintain multiple custom watchlists. Watchlist states are synchronized directly with BigQuery.
-* **Monitor (`/monitor`):** Reads the orchestrator logs from BigQuery to display the real-time health and execution status of the background GCP pipeline.
+The Python scripts point at `adk-mini-project` and use Application Default Credentials. A normal run **writes cloud data**; use an isolated project or write-intercepted harness for development checks.
 
----
+```powershell
+cd frontend
+npm ci
+# Configure AUTH_SECRET and GCP_PROJECT_ID in .env.local.
+# Provide GOOGLE_APPLICATION_CREDENTIALS_JSON or local ADC for BigQuery.
+npm run dev
+```
 
-<a id="cloud-deployment-gcp--vercel"></a>
-## ☁️ Cloud Deployment (GCP & Vercel)
+Open `http://localhost:3000`. Credential sign-in reads `frontend/src/data/users.json`; a valid account must be provisioned. Never commit keys or real passwords. See [frontend setup](docs/TERMINAL.md) and [operations](docs/OPERATIONS.md).
 
-The project leverages a fully serverless cloud architecture.
+## Release and cost
 
-### 1. GCP Pipeline Deployment
-The Python pipeline is containerized and runs on Google Cloud Run Jobs, orchestrated by Cloud Scheduler.
+`cloudbuild.yaml` builds and pushes `pipeline:latest`, deletes older untagged versions, updates the `quantamental-daily` Cloud Run Job, then starts an execution. **A Git push alone does not invoke Cloud Build without an external trigger.** Preserve registry cleanup behavior and check storage before release: two full images can temporarily exceed Artifact Registry's 0.5 GiB-month billing-account allowance. See [operations](docs/OPERATIONS.md).
 
-* **Dockerization:** A multi-stage `Dockerfile` is used to keep the runtime image lean. It installs compilation dependencies in the builder stage, but only copies the required binaries and python scripts to the final runtime image.
-* **CI/CD (Cloud Build):** The `cloudbuild.yaml` file defines the continuous deployment process:
-  1. Builds the Docker image.
-  2. Pushes the image to **Artifact Registry** (`asia-south1-docker.pkg.dev`).
-  3. Automatically cleans up old, untagged images to optimize storage costs.
-  4. Updates the **Cloud Run Job** (`quantamental-daily`) with the newly built `:latest` image.
-* **Scheduling:** Google Cloud Scheduler triggers the Cloud Run Job.
-  * **Tue-Fri (8:30 IST):** Runs the `daily` profile (Prediction generation).
-  * **Saturday (8:30 IST):** Runs the `saturday` profile (Model training + Prediction generation).
+## Evaluation limits
 
-### 2. Vercel Frontend Deployment
-The `frontend` directory is deployed to Vercel.
-* **Root Directory:** Configured to `/frontend` in Vercel settings.
-* **API Routing:** Next.js API Routes (`/api/...`) securely utilize the GCP Service Account JSON securely stored as a Vercel Environment Variable to query BigQuery on-demand.
-* **Region Mapping:** The BigQuery datasets (e.g., `user_data`, `pipeline`, `stocks`) are strictly localized to `asia-south1` to ensure rapid cross-table queries without data-location mismatch errors.
+The code evaluates predictive errors by chronological quarter and keeps the latest incomplete quarter out of training. It does **not** simulate portfolio returns, transaction costs, taxes, or slippage. Latest-quarter coverage grows as reporting data arrives; public site layouts and anti-bot rules can change. See [modeling](docs/MODELING.md) and [verification](docs/VERIFICATION.md).
 
----
+## Documentation
 
-<a id="setup--installation"></a>
-## 🛠️ Setup & Installation
-
-**⚠️ Note on Proprietary Features:** 
-We have made the training methodology public with redacted features, so you will only be able to clone those structural files (e.g., `6_model_train_public.py`). 
-
-The full local backend and frontend setup instructions have been removed as this is a private, active algorithmic trading strategy.
-
-
-## Project status
-This project is under active development.
+- [Architecture and data flow](docs/ARCHITECTURE.md)
+- [Seven-stage pipeline and sources](docs/PIPELINE.md)
+- [Modeling, evaluation, and limitations](docs/MODELING.md)
+- [Terminal screens, filters, and local setup](docs/TERMINAL.md)
+- [Operations, deployment, storage, and checks](docs/OPERATIONS.md)
+- [Verification record and release gates](docs/VERIFICATION.md)

@@ -4,10 +4,11 @@ import { useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
 import dynamic from 'next/dynamic';
 import { 
-  TrendingUp, TrendingDown, Info, Calendar, DollarSign, 
-  Percent, ShieldAlert, Loader2, Target, Star, Check, Plus, ChevronDown
+  TrendingUp, TrendingDown, Info, Calendar,
+  ShieldAlert, Loader2, Target, Star, Check, Plus, ChevronDown
 } from 'lucide-react';
 import styles from './stock.module.css';
+import type { OHLCVData, PredictionData } from '@/components/Charts/CandlestickChart';
 
 // Dynamically import chart with SSR disabled because it uses canvas/window
 const CandlestickChart = dynamic(
@@ -16,9 +17,20 @@ const CandlestickChart = dynamic(
 );
 
 interface StockData {
-  ohlcv: any[];
-  prediction: any;
-  fundamentals: any;
+  ohlcv: OHLCVData[];
+  prediction: (PredictionData & {
+    prediction_date: string;
+    risk_probability: number;
+    risk_flag_balanced_0_50: number;
+  }) | null;
+  fundamentals: {
+    company_description: string | null;
+    sector_classification: string | null;
+    pe_ratio: string | number | null;
+    roce: string | number | null;
+    roe: string | number | null;
+    dividend_yield: string | number | null;
+  } | null;
 }
 
 function formatPct(val: number): string {
@@ -67,12 +79,12 @@ export default function StockDetailPage() {
         // For each watchlist, check if stock is in it
         // Note: For a scalable app, you'd want an API endpoint that returns which watchlists contain the stock in one call.
         // For now, we'll fetch items for each list.
-        const enriched = await Promise.all(metaData.watchlists.map(async (wl: any) => {
+        const enriched = await Promise.all(metaData.watchlists.map(async (wl: { id: string; name: string }) => {
           const itemsRes = await fetch(`/api/watchlists/${wl.id}/items`);
           let hasStock = false;
           if (itemsRes.ok) {
             const itemsData = await itemsRes.json();
-            hasStock = itemsData.results?.some((i: any) => i.nse_symbol === symbol);
+            hasStock = itemsData.results?.some((i: { nse_symbol: string }) => i.nse_symbol === symbol);
           }
           return { id: wl.id, name: wl.name, hasStock };
         }));
@@ -127,7 +139,7 @@ export default function StockDetailPage() {
       <div className={styles.errorState}>
         <ShieldAlert size={48} className="text-red" />
         <h2>Stock Not Found</h2>
-        <p>We couldn't find data for {symbol}. It might not be in our covered universe.</p>
+        <p>We couldn&apos;t find data for {symbol}. It might not be in our covered universe.</p>
       </div>
     );
   }
@@ -209,7 +221,7 @@ export default function StockDetailPage() {
               </div>
             </div>
             <div className={styles.chartWrapper}>
-              <CandlestickChart data={ohlcv} prediction={prediction} />
+              <CandlestickChart data={ohlcv} prediction={prediction ?? undefined} />
             </div>
           </div>
           
@@ -217,7 +229,7 @@ export default function StockDetailPage() {
           {fundamentals?.company_description && (
             <div className={`card ${styles.descCard}`}>
               <h3><Info size={18} /> About Company</h3>
-              <p>{fundamentals.company_description}</p>
+              <p>{fundamentals?.company_description}</p>
             </div>
           )}
         </div>
@@ -275,19 +287,19 @@ export default function StockDetailPage() {
               <ul className={styles.ratioList}>
                 <li>
                   <span className={styles.ratioLabel}>P/E Ratio</span>
-                  <span className="mono">{fundamentals.pe_ratio || 'N/A'}</span>
+                  <span className="mono">{fundamentals?.pe_ratio || 'N/A'}</span>
                 </li>
                 <li>
                   <span className={styles.ratioLabel}>ROCE</span>
-                  <span className="mono">{fundamentals.roce || 'N/A'}</span>
+                  <span className="mono">{fundamentals?.roce || 'N/A'}</span>
                 </li>
                 <li>
                   <span className={styles.ratioLabel}>ROE</span>
-                  <span className="mono">{fundamentals.roe || 'N/A'}</span>
+                  <span className="mono">{fundamentals?.roe || 'N/A'}</span>
                 </li>
                 <li>
                   <span className={styles.ratioLabel}>Dividend Yield</span>
-                  <span className="mono">{fundamentals.dividend_yield || 'N/A'}</span>
+                  <span className="mono">{fundamentals?.dividend_yield || 'N/A'}</span>
                 </li>
               </ul>
             </div>

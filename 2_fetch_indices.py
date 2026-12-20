@@ -34,6 +34,8 @@ try:
 
     # 5. Clean up columns for your master index list
     clean_indices = combined_indices[['tradingsymbol', 'name', 'instrument_token', 'exchange']].copy()
+    if len(clean_indices) < 10:
+        raise ValueError(f"Kite index feed looks incomplete ({len(clean_indices)} rows); preserving existing table")
 
     print(f"\nPrepared {len(clean_indices)} total indices (NSE & BSE). Pushing to BigQuery...")
 
@@ -58,5 +60,7 @@ try:
 
 except requests.exceptions.RequestException as e:
     print(f"Network error fetching the file: {e}")
+    raise
 except Exception as e:
     print(f"An error occurred: {e}")
+    raise

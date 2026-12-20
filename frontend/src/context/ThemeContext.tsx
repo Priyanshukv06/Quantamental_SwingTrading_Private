@@ -1,6 +1,6 @@
 'use client';
 
-import { createContext, useContext, useEffect, useState, ReactNode } from 'react';
+import { createContext, useContext, useEffect, useSyncExternalStore, ReactNode } from 'react';
 
 type Theme = 'dark' | 'light';
 
@@ -14,24 +14,29 @@ const ThemeContext = createContext<ThemeContextType>({
   toggleTheme: () => {},
 });
 
+const themeEvent = 'quantamental-theme-change';
+const subscribe = (callback: () => void) => {
+  window.addEventListener('storage', callback);
+  window.addEventListener(themeEvent, callback);
+  return () => {
+    window.removeEventListener('storage', callback);
+    window.removeEventListener(themeEvent, callback);
+  };
+};
+const getSnapshot = (): Theme => localStorage.getItem('quantamental-theme') === 'light' ? 'light' : 'dark';
+const getServerSnapshot = (): Theme => 'dark';
+
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [theme, setTheme] = useState<Theme>('dark');
+  const theme = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
 
   useEffect(() => {
-    const saved = localStorage.getItem('quantamental-theme') as Theme;
-    if (saved) {
-      setTheme(saved);
-      document.documentElement.setAttribute('data-theme', saved);
-    } else {
-      document.documentElement.setAttribute('data-theme', 'dark');
-    }
-  }, []);
+    document.documentElement.setAttribute('data-theme', theme);
+  }, [theme]);
 
   const toggleTheme = () => {
     const next = theme === 'dark' ? 'light' : 'dark';
-    setTheme(next);
-    document.documentElement.setAttribute('data-theme', next);
     localStorage.setItem('quantamental-theme', next);
+    window.dispatchEvent(new Event(themeEvent));
   };
 
   return (

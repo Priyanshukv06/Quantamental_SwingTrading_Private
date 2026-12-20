@@ -9,3 +9,7 @@ __pycache__/
 .git/
 .gitignore
 *.md
+frontend/
+docs/
+.venv/
+node_modules/

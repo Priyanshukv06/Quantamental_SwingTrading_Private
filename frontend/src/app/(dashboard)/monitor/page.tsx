@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { Activity, CheckCircle2, Clock, Database, Server, Settings, FileText, Check, X } from 'lucide-react';
+import { Activity, CheckCircle2, Database, Server, Settings, FileText, Check, X } from 'lucide-react';
 import styles from './monitor.module.css';
 
 interface ExecutionLog {

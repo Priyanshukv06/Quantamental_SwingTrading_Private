@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="560" viewBox="0 0 1100 560" role="img" aria-labelledby="title desc">
+  <title id="title">Illustrative terminal screen map</title>
+  <desc id="desc">Navigation sidebar, dashboard summary cards, and screener filter and result areas. This is an explanatory diagram rather than a product screenshot.</desc>
+  <rect width="1100" height="560" fill="#0b1020"/>
+  <rect x="24" y="24" width="1052" height="512" rx="18" fill="#111a2e" stroke="#293750" stroke-width="2"/>
+  <rect x="24" y="24" width="220" height="512" rx="18" fill="#16223a"/>
+  <text x="48" y="68" fill="#f6f8ff" font-family="Arial,sans-serif" font-size="22" font-weight="700">↗ Quantamental</text>
+  <rect x="42" y="104" width="184" height="40" rx="8" fill="#284f83"/>
+  <text x="58" y="130" fill="#ffffff" font-family="Arial,sans-serif" font-size="16">Dashboard</text>
+  <text x="58" y="184" fill="#b9c8dd" font-family="Arial,sans-serif" font-size="16">Screener</text>
+  <text x="58" y="232" fill="#b9c8dd" font-family="Arial,sans-serif" font-size="16">Watchlist</text>
+  <text x="58" y="280" fill="#b9c8dd" font-family="Arial,sans-serif" font-size="16">Model Monitor</text>
+  <text x="278" y="65" fill="#f6f8ff" font-family="Arial,sans-serif" font-size="24" font-weight="700">Research terminal</text>
+  <text x="278" y="93" fill="#9cb1cb" font-family="Arial,sans-serif" font-size="14">Latest predictions and pipeline health</text>
+  <g fill="#1e2c45" stroke="#334766">
+    <rect x="278" y="119" width="181" height="84" rx="10"/>
+    <rect x="473" y="119" width="181" height="84" rx="10"/>
+    <rect x="668" y="119" width="181" height="84" rx="10"/>
+    <rect x="863" y="119" width="181" height="84" rx="10"/>
+  </g>
+  <g fill="#b8c9de" font-family="Arial,sans-serif" font-size="14">
+    <text x="297" y="151">Stocks analyzed</text>
+    <text x="492" y="151">Passing picks</text>
+    <text x="687" y="151">Avg. predicted upside</text>
+    <text x="882" y="151">Last pipeline run</text>
+  </g>
+  <g fill="#6cb9ff" font-family="Arial,sans-serif" font-size="24" font-weight="700">
+    <text x="297" y="183">Count</text>
+    <text x="492" y="183">Count</text>
+    <text x="687" y="183">Percent</text>
+    <text x="882" y="183">Date</text>
+  </g>
+  <rect x="278" y="226" width="238" height="280" rx="10" fill="#1e2c45" stroke="#334766"/>
+  <text x="298" y="259" fill="#ffffff" font-family="Arial,sans-serif" font-size="18" font-weight="700">Screener criteria</text>
+  <g fill="#b8c9de" font-family="Arial,sans-serif" font-size="14">
+    <text x="298" y="299">Min upside / avg target</text>
+    <text x="298" y="334">Max risk / drawdown</text>
+    <text x="298" y="369">Reward to risk ratio</text>
+    <text x="298" y="404">Sector L2 / L3</text>
+    <text x="298" y="439">Saved presets</text>
+  </g>
+  <rect x="298" y="459" width="198" height="30" rx="6" fill="#2875bb"/>
+  <text x="359" y="480" fill="#ffffff" font-family="Arial,sans-serif" font-size="14" font-weight="700">Run Screen</text>
+  <rect x="532" y="226" width="512" height="280" rx="10" fill="#1e2c45" stroke="#334766"/>
+  <text x="552" y="259" fill="#ffffff" font-family="Arial,sans-serif" font-size="18" font-weight="700">Matching stocks</text>
+  <text x="552" y="293" fill="#81a9d6" font-family="Arial,sans-serif" font-size="13">Symbol</text>
+  <text x="673" y="293" fill="#81a9d6" font-family="Arial,sans-serif" font-size="13">Sector</text>
+  <text x="802" y="293" fill="#81a9d6" font-family="Arial,sans-serif" font-size="13">Avg target</text>
+  <text x="923" y="293" fill="#81a9d6" font-family="Arial,sans-serif" font-size="13">Risk</text>
+  <g stroke="#344562"><line x1="552" y1="310" x2="1024" y2="310"/><line x1="552" y1="358" x2="1024" y2="358"/><line x1="552" y1="406" x2="1024" y2="406"/><line x1="552" y1="454" x2="1024" y2="454"/></g>
+  <text x="552" y="337" fill="#a8bad0" font-family="Arial,sans-serif" font-size="13">Latest BigQuery predictions · sort columns · open stock detail</text>
+  <text x="552" y="385" fill="#a8bad0" font-family="Arial,sans-serif" font-size="13">Rows shown here are intentionally illustrative</text>
+  <text x="552" y="433" fill="#a8bad0" font-family="Arial,sans-serif" font-size="13">Actual values require an authorized sign-in</text>
+</svg>

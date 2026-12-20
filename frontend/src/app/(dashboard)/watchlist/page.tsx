@@ -47,48 +47,39 @@ export default function WatchlistPage() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
 
-  const fetchWatchlists = async () => {
-    try {
-      const res = await fetch('/api/watchlists');
-      if (res.ok) {
-        const data = await res.json();
-        setWatchlists(data.watchlists || []);
-        if (data.watchlists.length > 0 && !selectedListId) {
-          setSelectedListId(data.watchlists[0].id);
-        }
-      }
-    } catch (err) {
-      console.error('Failed to fetch watchlists:', err);
-    } finally {
-      setLoadingMeta(false);
-    }
-  };
-
-  const fetchItems = async (listId: string) => {
-    setLoadingItems(true);
-    try {
-      const res = await fetch(`/api/watchlists/${listId}/items`);
-      if (res.ok) {
-        const data = await res.json();
-        setItems(data.results || []);
-      }
-    } catch (err) {
-      console.error('Failed to fetch items:', err);
-    } finally {
-      setLoadingItems(false);
-    }
-  };
-
   useEffect(() => {
-    fetchWatchlists();
+    let active = true;
+    fetch('/api/watchlists')
+      .then(async (res) => {
+        if (!res.ok) throw new Error(`Watchlists HTTP ${res.status}`);
+        return res.json();
+      })
+      .then((data) => {
+        if (!active) return;
+        const lists: WatchlistMeta[] = data.watchlists || [];
+        setWatchlists(lists);
+        if (lists.length > 0) {
+          setLoadingItems(true);
+          setSelectedListId(lists[0].id);
+        }
+      })
+      .catch((err) => console.error('Failed to fetch watchlists:', err))
+      .finally(() => { if (active) setLoadingMeta(false); });
+    return () => { active = false; };
   }, []);
 
   useEffect(() => {
-    if (selectedListId) {
-      fetchItems(selectedListId);
-    } else {
-      setItems([]);
-    }
+    if (!selectedListId) return;
+    let active = true;
+    fetch(`/api/watchlists/${selectedListId}/items`)
+      .then(async (res) => {
+        if (!res.ok) throw new Error(`Items HTTP ${res.status}`);
+        return res.json();
+      })
+      .then((data) => { if (active) setItems(data.results || []); })
+      .catch((err) => console.error('Failed to fetch items:', err))
+      .finally(() => { if (active) setLoadingItems(false); });
+    return () => { active = false; };
   }, [selectedListId]);
 
   const handleCreate = async () => {
@@ -103,6 +94,7 @@ export default function WatchlistPage() {
         const data = await res.json();
         const newList = { id: data.id, name: data.name, created_at: new Date().toISOString() };
         setWatchlists([...watchlists, newList]);
+        setLoadingItems(true);
         setSelectedListId(newList.id);
         setIsCreating(false);
         setNewName('');
@@ -137,6 +129,8 @@ export default function WatchlistPage() {
         const updated = watchlists.filter(w => w.id !== id);
         setWatchlists(updated);
         if (selectedListId === id) {
+          setItems([]);
+          if (updated.length > 0) setLoadingItems(true);
           setSelectedListId(updated.length > 0 ? updated[0].id : null);
         }
       }
@@ -219,7 +213,7 @@ export default function WatchlistPage() {
               <div 
                 key={list.id} 
                 className={`${styles.listItem} ${selectedListId === list.id ? styles.activeList : ''}`}
-                onClick={() => { if (editingId !== list.id) setSelectedListId(list.id); }}
+                onClick={() => { if (editingId !== list.id && selectedListId !== list.id) { setLoadingItems(true); setSelectedListId(list.id); } }}
               >
                 {editingId === list.id ? (
                   <div className={styles.editBox}>

@@ -15,7 +15,7 @@ export async function PUT(request: Request, props: { params: Promise<{ id: strin
     const { name } = await request.json();
     if (!name) return NextResponse.json({ error: 'Name required' }, { status: 400 });
 
-    const username = (session.user as any).username;
+    const username = session.user.username;
     const { id } = params;
 
     await queryBigQuery(
@@ -39,7 +39,7 @@ export async function DELETE(request: Request, props: { params: Promise<{ id: st
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
-    const username = (session.user as any).username;
+    const username = session.user.username;
     const { id } = params;
 
     // Verify ownership

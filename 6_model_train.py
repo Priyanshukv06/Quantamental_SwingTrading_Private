@@ -88,12 +88,20 @@ def main():
     df['t0_trading_date'] = pd.to_datetime(df['t0_trading_date'])
     df = df.sort_values(by='t0_trading_date').reset_index(drop=True)
 
+    # The most recent quarter is still used for live inference, so its forward
+    # targets may be incomplete. Keep it out of historical test evaluation.
+    newest_quarter = df['parsed_period'].max()
+    df = df[df['parsed_period'] < newest_quarter].copy()
+    df = df.dropna(subset=['target_max_upside_pct', 'target_max_drawdown_pct', 'target_avg_price_pct'])
+
 
     RISK_THRESHOLD = -0.15
     df['target_is_risky'] = (df['target_max_drawdown_pct'] <= RISK_THRESHOLD).astype(int)
 
 
     unique_quarters = sorted(df['parsed_period'].unique())
+    if len(unique_quarters) < 6:
+        raise RuntimeError("At least six complete quarters are required for train/validation/test")
     test_quarters = unique_quarters[-2:]
 
     test_mask = df['parsed_period'].isin(test_quarters)
@@ -203,6 +211,8 @@ def main():
         'avg_price': {'mse': [], 'rmse': [], 'mae': [], 'mape': [], 'wape': [], 'r2': []},
         'risk_auc': []
     }
+    val_risk_labels = []
+    val_risk_probabilities = []
 
     for i in range(len(tv_quarters) - 4, len(tv_quarters)):
         train_qtrs_window = tv_quarters[:i]
@@ -220,6 +230,8 @@ def main():
         preds_down = pipe_drawdown.predict(X_train_val.loc[idx_val])
         preds_avg = pipe_avg.predict(X_train_val.loc[idx_val])
         preds_risk_proba = pipe_risk.predict_proba(X_train_val.loc[idx_val])[:, 1]
+        val_risk_labels.append(y_train_val_risk.loc[idx_val].to_numpy())
+        val_risk_probabilities.append(preds_risk_proba)
 
         up_mets = get_regression_metrics(y_train_val_up.loc[idx_val], preds_up)
         for k in val_results['upside']: val_results['upside'][k].append(up_mets[k])
@@ -303,23 +315,25 @@ def main():
     # =========================================================
     print("\n--- RISK CLASSIFIER EVALUATION (VALIDATION VS TEST) ---")
 
-    val_risk_proba = pipe_risk.predict_proba(X_train_val)[:, 1]
+    # Use only predictions made on each held-out validation quarter to choose
+    # the threshold. The full Train+Val model's predictions here are in-sample.
+    val_risk_y = np.concatenate(val_risk_labels)
+    val_risk_proba = np.concatenate(val_risk_probabilities)
     test_risk_proba = pipe_risk.predict_proba(X_test)[:, 1]
 
-    def plot_metrics_vs_threshold(y_true, y_proba, ax, title):
+    def plot_metrics_vs_threshold(y_true, y_proba, ax, title, selected_threshold=None):
         precisions, recalls, thresholds = precision_recall_curve(y_true, y_proba)
         f1_scores = 2 * (precisions[:-1] * recalls[:-1]) / (precisions[:-1] + recalls[:-1] + 1e-10)
 
         optimal_idx = np.argmax(f1_scores)
-        optimal_threshold = thresholds[optimal_idx]
-        max_f1 = f1_scores[optimal_idx]
+        optimal_threshold = thresholds[optimal_idx] if selected_threshold is None else selected_threshold
 
         ax.plot(thresholds, precisions[:-1], label='Precision', color='royalblue', linewidth=2)
         ax.plot(thresholds, recalls[:-1], label='Recall', color='seagreen', linewidth=2)
         ax.plot(thresholds, f1_scores, label='F1 Score', color='crimson', linewidth=2)
 
 
-        ax.axvline(optimal_threshold, color='black', linestyle='--', label=f'Best F1 ({max_f1:.2f}) @ Thresh {optimal_threshold:.2f}')
+        ax.axvline(optimal_threshold, color='black', linestyle='--', label=f'Validation threshold {optimal_threshold:.2f}')
 
         ax.set_title(title, fontsize=12, pad=10)
         ax.set_xlabel("Probability Threshold")
@@ -334,8 +348,8 @@ def main():
     fig, axes = plt.subplots(1, 2, figsize=(16, 6))
 
 
-    val_optimal_thresh = plot_metrics_vs_threshold(y_train_val_risk, val_risk_proba, axes[0], "Train/Val Set Metrics vs. Threshold")
-    test_optimal_thresh = plot_metrics_vs_threshold(y_test_risk, test_risk_proba, axes[1], "Blind Test Set Metrics vs. Threshold")
+    val_optimal_thresh = plot_metrics_vs_threshold(val_risk_y, val_risk_proba, axes[0], "Held-out Validation Metrics vs. Threshold")
+    test_optimal_thresh = plot_metrics_vs_threshold(y_test_risk, test_risk_proba, axes[1], "Blind Test Metrics at Validation Threshold", val_optimal_thresh)
 
 
 
@@ -345,9 +359,9 @@ def main():
     save_and_upload_plot(fig, "risk_classifier_evaluation_validation_vs_test")
     plt.close(fig)
 
-    print(f"Optimal Probability Threshold (from Test Set): {test_optimal_thresh:.4f}")
+    print(f"Probability Threshold (from held-out validation): {val_optimal_thresh:.4f}")
 
-    final_risk_preds = (test_risk_proba >= test_optimal_thresh).astype(int)
+    final_risk_preds = (test_risk_proba >= val_optimal_thresh).astype(int)
     print("\nClassification Report on BLIND TEST SET at Optimal Threshold:")
     print(classification_report(y_test_risk, final_risk_preds, target_names=["Safe (0)", "Risky (1)"]))
 
@@ -423,7 +437,7 @@ def main():
         val_preds = (val_risk_proba >= thresh).astype(int)
         test_preds = (test_risk_proba >= thresh).astype(int)
 
-        cm_val = confusion_matrix(y_train_val_risk, val_preds)
+        cm_val = confusion_matrix(val_risk_y, val_preds)
         cm_test = confusion_matrix(y_test_risk, test_preds)
 
         fig, axes = plt.subplots(1, 2, figsize=(12, 5))
@@ -432,7 +446,7 @@ def main():
         sns.heatmap(cm_val, annot=True, fmt='d', cmap='Blues', ax=axes[0], cbar=False,
                     xticklabels=["Safe (0)", "Risky (1)"], yticklabels=["Safe (0)", "Risky (1)"])
 
-        axes[0].set_title(f"Train/Val Set\n(Thresh: {thresh})")
+        axes[0].set_title(f"Held-out Validation Set\n(Thresh: {thresh})")
         axes[0].set_xlabel("Predicted Label")
         axes[0].set_ylabel("True Label")
 

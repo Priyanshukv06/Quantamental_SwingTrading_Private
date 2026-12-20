@@ -4,6 +4,7 @@
 import os
 import warnings
 from datetime import datetime
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 import numpy as np
@@ -105,7 +106,7 @@ def main():
     historical_mask = ~inference_mask
 
     # We also exclude rows in historical data that have null targets to be safe
-    historical_mask = historical_mask & df['target_max_upside_pct'].notna()
+    historical_mask = historical_mask & df[['target_max_upside_pct', 'target_max_drawdown_pct', 'target_avg_price_pct']].notna().all(axis=1)
 
     df_historical = df[historical_mask].copy()
     df_inference = df[inference_mask].copy()
@@ -191,7 +192,7 @@ def main():
         precision, recall, thresholds = precision_recall_curve(y_hist_risk.loc[idx_val], preds_risk_proba)
         val_metrics['risk_auc'].append(auc(recall, precision))
 
-        f1_scores = 2 * (precision * recall) / (precision + recall + 1e-9)
+        f1_scores = 2 * (precision[:-1] * recall[:-1]) / (precision[:-1] + recall[:-1] + 1e-9)
         if len(thresholds) > 0:
             val_metrics['f1_thresholds'].append(thresholds[np.argmax(f1_scores)])
 
@@ -249,7 +250,7 @@ def main():
 
         'board_meeting_date': pd.to_datetime(df_inference.get('exact_t0_date', df_inference['t0_trading_date'])).dt.date,
         'prediction_for_quarter': df_inference['parsed_period'].dt.date,
-        'prediction_date': datetime.now().date(),
+        'prediction_date': datetime.now(ZoneInfo('Asia/Kolkata')).date(),
 
         'price_on_t0_inr': df_inference['t0_close'],
 
@@ -278,7 +279,7 @@ def main():
     current_qtr_str = q_unconcluded.strftime('%Y-%m-%d')
 
     fetch_latest_query = f"""
-        SELECT nse_symbol, predicted_upside_pct, predicted_downside_pct, risk_probability
+        SELECT nse_symbol, predicted_upside_pct, predicted_downside_pct, predicted_avg_pct, risk_probability
         FROM `{DESTINATION_TABLE}`
         WHERE prediction_for_quarter = '{current_qtr_str}'
         QUALIFY ROW_NUMBER() OVER(PARTITION BY nse_symbol ORDER BY prediction_date DESC) = 1
@@ -287,29 +288,21 @@ def main():
     try:
         print("Fetching existing predictions to check for updates...")
         existing_df = bq_client.query(fetch_latest_query).to_dataframe()
-
-        # Merge new predictions with existing ones to compare
-        comparison_df = bq_export_df.merge(
-            existing_df, 
-            on='nse_symbol', 
-            how='left', 
-            suffixes=('', '_old')
-        )
-
-        # Find rows where the stock is completely new (no old record)
-        is_new_stock = comparison_df['predicted_upside_pct_old'].isna()
-
-        # Find rows where the prediction has materially changed 
-        has_changed = (
-            (comparison_df['predicted_upside_pct'].round(4) != comparison_df['predicted_upside_pct_old'].round(4)) |
-            (comparison_df['predicted_downside_pct'].round(4) != comparison_df['predicted_downside_pct_old'].round(4)) |
-            (comparison_df['risk_probability'].round(4) != comparison_df['risk_probability_old'].round(4))
-        )
-
-        upload_mask = is_new_stock | has_changed
-
-        # 👉 THE FIX: Filter the merged dataframe, then keep only the original columns
-        final_upload_df = comparison_df[upload_mask][bq_export_df.columns].copy()
+        if existing_df.empty:
+            final_upload_df = bq_export_df.copy()
+        else:
+            # Merge new predictions with existing ones to compare.
+            comparison_df = bq_export_df.merge(
+                existing_df, on='nse_symbol', how='left', suffixes=('', '_old')
+            )
+            is_new_stock = comparison_df['predicted_upside_pct_old'].isna()
+            has_changed = (
+                (comparison_df['predicted_upside_pct'].round(4) != comparison_df['predicted_upside_pct_old'].round(4)) |
+                (comparison_df['predicted_downside_pct'].round(4) != comparison_df['predicted_downside_pct_old'].round(4)) |
+                (comparison_df['predicted_avg_pct'].round(4) != comparison_df['predicted_avg_pct_old'].round(4)) |
+                (comparison_df['risk_probability'].round(4) != comparison_df['risk_probability_old'].round(4))
+            )
+            final_upload_df = comparison_df[is_new_stock | has_changed][bq_export_df.columns].copy()
 
     except NotFound:
         # If the table doesn't exist yet (first time running), upload everything
@@ -380,6 +373,8 @@ def main():
         # Handle LightGBM Classifier output
         if isinstance(shap_values, list):
             shap_values = shap_values[1] 
+        elif np.asarray(shap_values).ndim == 3:
+            shap_values = np.asarray(shap_values)[:, :, 1]
 
         # Build DataFrame
         shap_df = pd.DataFrame(shap_values, columns=feature_names)
@@ -401,7 +396,7 @@ def main():
     # Check if Block 7 actually flagged any rows for upload today
     if 'final_upload_df' in locals() and len(final_upload_df) > 0:
 
-        current_date = datetime.now().date()
+        current_date = datetime.now(ZoneInfo('Asia/Kolkata')).date()
         current_quarter = df_inference['parsed_period'].dt.date.iloc[0]
 
         # 1. Isolate the specific stocks that had prediction changes today
@@ -411,13 +406,14 @@ def main():
         # 2. Filter the original X_infer dataset to ONLY include these changed stocks
         mask_changed = df_inference['nse_symbol'].isin(changed_symbols)
         X_infer_changed = X_infer[mask_changed]
+        aligned_symbols = df_inference.loc[mask_changed, 'nse_symbol']
 
         # 3. Generate SHAP DataFrames for all 4 models using the filtered data
         shap_dfs = [
-            extract_shap_to_long_df(pipe_upside, X_infer_changed, changed_symbols, 'max_upside', current_date, current_quarter),
-            extract_shap_to_long_df(pipe_drawdown, X_infer_changed, changed_symbols, 'max_drawdown', current_date, current_quarter),
-            extract_shap_to_long_df(pipe_avg, X_infer_changed, changed_symbols, 'avg_price', current_date, current_quarter),
-            extract_shap_to_long_df(pipe_risk, X_infer_changed, changed_symbols, 'risk_classifier', current_date, current_quarter)
+            extract_shap_to_long_df(pipe_upside, X_infer_changed, aligned_symbols, 'max_upside', current_date, current_quarter),
+            extract_shap_to_long_df(pipe_drawdown, X_infer_changed, aligned_symbols, 'max_drawdown', current_date, current_quarter),
+            extract_shap_to_long_df(pipe_avg, X_infer_changed, aligned_symbols, 'avg_price', current_date, current_quarter),
+            extract_shap_to_long_df(pipe_risk, X_infer_changed, aligned_symbols, 'risk_classifier', current_date, current_quarter)
         ]
 
         final_shap_df = pd.concat(shap_dfs, ignore_index=True)

@@ -1,12 +1,13 @@
 import { NextResponse } from 'next/server';
+import { unstable_cache } from 'next/cache';
 import { queryBigQuery } from '@/lib/bigquery';
 
-// Revalidate this route every 1 hour (3600 seconds) since predictions update daily
-export const revalidate = 3600;
+// Query at request time, not during the Vercel build. Retain the existing
+// one-hour BigQuery query cadence through the data cache.
+export const dynamic = 'force-dynamic';
 
-export async function GET() {
-  try {
-    const baseQuery = `
+const getScreenerResults = unstable_cache(async () => {
+  const baseQuery = `
       WITH RankedPredictions AS (
         SELECT *, ROW_NUMBER() OVER (PARTITION BY nse_symbol ORDER BY prediction_date DESC) as rn
         FROM \`adk-mini-project.predictions.daily_inference_results\`
@@ -34,8 +35,12 @@ export async function GET() {
       LEFT JOIN LatestPrices lp ON p.nse_symbol = lp.symbol AND lp.rn = 1
       WHERE p.rn = 1
     `;
+  return queryBigQuery(baseQuery);
+}, ['screener-results'], { revalidate: 3600 });
 
-    const results = await queryBigQuery(baseQuery);
+export async function GET() {
+  try {
+    const results = await getScreenerResults();
     return NextResponse.json({ results });
   } catch (error) {
     console.error('Screener API Error:', error);

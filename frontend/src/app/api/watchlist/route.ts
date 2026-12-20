@@ -2,36 +2,14 @@ import { NextResponse } from 'next/server';
 import { queryBigQuery } from '@/lib/bigquery';
 import { auth } from '@/lib/auth';
 
-// Ensure table exists on first run (in a real app, do this in migrations)
-async function initWatchlistTable() {
-  try {
-    await queryBigQuery(`
-      CREATE SCHEMA IF NOT EXISTS \`adk-mini-project.user_data\`
-    `);
-  } catch (e) { /* ignore if exists */ }
-  
-  try {
-    await queryBigQuery(`
-      CREATE TABLE IF NOT EXISTS \`adk-mini-project.user_data.watchlist\` (
-        username STRING,
-        nse_symbol STRING,
-        added_at TIMESTAMP
-      )
-    `);
-  } catch (e) { /* ignore if exists */ }
-}
-
-export async function GET(request: Request) {
+export async function GET() {
   try {
     const session = await auth();
     if (!session || !session.user) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
-    // Fire-and-forget initialization
-    initWatchlistTable().catch(console.error);
-
-    const username = (session.user as any).username;
+    const username = session.user.username;
 
     const query = `
       WITH RankedPredictions AS (
@@ -73,7 +51,7 @@ export async function POST(request: Request) {
     const { symbol } = await request.json();
     if (!symbol) return NextResponse.json({ error: 'Symbol required' }, { status: 400 });
 
-    const username = (session.user as any).username;
+    const username = session.user.username;
 
     // Check if already exists
     const check = await queryBigQuery(
@@ -106,7 +84,7 @@ export async function DELETE(request: Request) {
     const { symbol } = await request.json();
     if (!symbol) return NextResponse.json({ error: 'Symbol required' }, { status: 400 });
 
-    const username = (session.user as any).username;
+    const username = session.user.username;
 
     await queryBigQuery(
       `DELETE FROM \`adk-mini-project.user_data.watchlist\` WHERE username = @username AND nse_symbol = @symbol`,

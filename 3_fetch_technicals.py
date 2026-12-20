@@ -113,13 +113,7 @@ def flush_batches(client, batch_dfs, batch_logs, symbols_to_delete):
     table_log = f"{GCP_PROJECT_ID}.{BQ_DATASET}.daily_stock_price_log"
 
     try:
-        # 1. Execute Bulk Deletes (For Splits)
-        if symbols_to_delete:
-            format_strings = ', '.join([f"'{s}'" for s in symbols_to_delete])
-            delete_query = f"DELETE FROM `{table_data}` WHERE symbol IN ({format_strings})"
-            client.query(delete_query).result()
-
-        # 2. Execute Bulk OHLCV Upserts via MERGE
+        # Stage replacement rows before touching historical prices.
         if batch_dfs:
             master_df = pd.concat(batch_dfs, ignore_index=True)
             staging_table_data = f"{table_data}_staging"
@@ -143,7 +137,17 @@ def flush_batches(client, batch_dfs, batch_logs, symbols_to_delete):
                     INSERT (symbol_date, symbol, date, open, high, low, close, volume)
                     VALUES (S.symbol_date, S.symbol, S.date, S.open, S.high, S.low, S.close, S.volume)
             """
-            client.query(merge_data_query).result()
+            if symbols_to_delete:
+                missing = set(symbols_to_delete) - set(master_df['symbol'])
+                if missing:
+                    raise ValueError(f"Split rebuild has no replacement rows: {sorted(missing)}")
+                safe_symbols = [s.replace("'", "''") for s in symbols_to_delete]
+                format_strings = ', '.join(f"'{s}'" for s in safe_symbols)
+                client.query(f"BEGIN TRANSACTION; DELETE FROM `{table_data}` WHERE symbol IN ({format_strings}); {merge_data_query}; COMMIT TRANSACTION;").result()
+            else:
+                client.query(merge_data_query).result()
+        elif symbols_to_delete:
+            raise ValueError("Refusing split delete without staged replacement prices")
 
         # 3. Execute Bulk Log Upserts via MERGE
         if batch_logs:
@@ -455,13 +459,13 @@ def main():
         ensure_tables_exist(bq_client)
     except Exception as e:
         print(f"❌ Failed to connect or initialize BigQuery: {e}")
-        return
+        raise
 
     symbols_to_fetch = get_symbols_from_db(bq_client)
     
     if len(symbols_to_fetch) == 0:
         print("❌ Error: No symbols found in master table.")
-        return
+        raise RuntimeError("No symbols found in master table")
         
     print(f"--- 🎯 Found {len(symbols_to_fetch)} symbols to process ---")
     log_df = load_update_log(bq_client)
@@ -473,6 +477,7 @@ def main():
     symbols_to_delete = []
     batch_row_count = 0
     seen_dates = {}
+    failed_symbols = set()
     
     for idx, symbol in enumerate(symbols_to_fetch):
         print(f"[{idx+1}/{len(symbols_to_fetch)}] {symbol}                  ", end="\r") 
@@ -485,6 +490,8 @@ def main():
                 batch_dfs.append(df_out)
                 batch_row_count += len(df_out)
             batch_logs.append(log_entry)
+            if str(log_entry[3]).startswith("ERROR"):
+                failed_symbols.add(symbol)
             if latest_dt is not None:
                 seen_dates[symbol] = latest_dt
                 if log_entry[3] in ("APPENDED", "REBUILT", "FULL_DOWNLOAD"):
@@ -493,6 +500,7 @@ def main():
 
         except Exception as e:
             print(f"\n      ❌ Error on {symbol}: {e}")
+            failed_symbols.add(symbol)
             batch_logs.append((symbol, None, None, f"ERROR: {str(e)[:40]}", "NONE", get_ist_time()))
             
         # --- BATCH EXECUTION TRIGGER ---
@@ -531,6 +539,7 @@ def main():
                     df_out, log_entry, del_sym, latest_dt = process_symbol(sym, log_df, nse_recent)
                     if latest_dt is not None and latest_dt > seen_dates[sym]:
                         recovered += 1
+                        failed_symbols.discard(sym)
                         seen_dates[sym] = latest_dt
                         if del_sym:
                             retry_deletes.append(del_sym)
@@ -549,6 +558,8 @@ def main():
         print(f"   📊 Latest market date: {target_date} | Synced: {up_to_date_cnt}/{len(symbols_to_fetch)} symbols")
 
     print("\n--- 🎉 Database Technicals Update Complete ---")
+    if len(failed_symbols) > max(10, int(0.10 * len(symbols_to_fetch))):
+        raise RuntimeError(f"Technical price refresh failed for {len(failed_symbols)}/{len(symbols_to_fetch)} symbols")
 
 if __name__ == "__main__":
     main()

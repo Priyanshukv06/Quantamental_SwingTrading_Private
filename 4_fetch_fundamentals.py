@@ -13,13 +13,16 @@ Usage:
 """
 
 import sys, os, io, re, time, logging, argparse
-from datetime import datetime
+import uuid
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 from collections import OrderedDict
 import requests
 from bs4 import BeautifulSoup
 from dotenv import load_dotenv
 import pandas as pd
 from google.cloud import bigquery
+from google.api_core.exceptions import NotFound
 
 if sys.platform == "win32":
     sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace")
@@ -75,22 +78,29 @@ def _clean_period(text):
     return re.sub(r"\s*\([^)]*\)\s*$", "", cleaned).strip()
 
 
-def get_latest_completed_quarter_date():
-    now = datetime.now()
-    curr_month = now.month
-    if curr_month in [1, 2, 3]: return datetime(now.year - 1, 12, 1)
-    elif curr_month in [4, 5, 6]: return datetime(now.year, 3, 1)
-    elif curr_month in [7, 8, 9]: return datetime(now.year, 6, 1)
-    else: return datetime(now.year, 9, 1)
+def should_scrape(last_quarter_str, scraped_at=None, now=None):
+    """Recheck a missing new quarter weekly without waiting two quarters."""
+    now = now or datetime.now(ZoneInfo("Asia/Kolkata"))
+    last = _clean_period(last_quarter_str)
+    try:
+        last_dt = datetime.strptime(last, "%b %Y")
+    except ValueError:
+        return True
+    completed_month = ((now.month - 1) // 3) * 3
+    latest_year = now.year if completed_month else now.year - 1
+    latest_month = completed_month or 12
+    if (last_dt.year, last_dt.month) >= (latest_year, latest_month):
+        return False
+    try:
+        checked = datetime.fromisoformat(str(scraped_at).replace("Z", "+00:00"))
+        if checked.tzinfo is None:
+            checked = checked.replace(tzinfo=timezone.utc)
+        if now.astimezone(timezone.utc) - checked < timedelta(days=7):
+            return False
+    except (ValueError, TypeError):
+        pass
+    return True
 
-def should_scrape(last_quarter_str):
-    cleaned = _clean_period(last_quarter_str)
-    if not cleaned: return True
-    try: last_dt = datetime.strptime(cleaned, "%b %Y")
-    except ValueError: return True
-    latest_q = get_latest_completed_quarter_date()
-    months_diff = (latest_q.year - last_dt.year) * 12 + (latest_q.month - last_dt.month)
-    return (months_diff // 3) >= 2
 
 # ═══════════════════════════════════════════════════════════════════════════════
 #  SCRAPER
@@ -229,7 +239,10 @@ def scrape_company(symbol, consolidated=True):
     url = STANDALONE_URL.format(symbol=sym)
     soup = _fetch_page(url)
     if not soup: return {"error": f"Failed to fetch {sym}", "symbol": sym}
-    return _scrape_page(soup, sym, "standalone", url)
+    data = _scrape_page(soup, sym, "standalone", url)
+    if not _data_has_periods(data):
+        return {"error": f"No financial periods parsed for {sym}", "symbol": sym}
+    return data
 
 def _scrape_page(soup, symbol, mode_label, url):
     info = extract_company_info(soup)
@@ -342,30 +355,38 @@ def export_combined_to_bq(all_data, client):
         
         table_id = f"{GCP_PROJECT_ID}.{BQ_DATASET}.{table_name}"
         
-        # 1. DELETE existing records for these symbols to prevent duplicates
+        # Stage first, then replace each symbol atomically. A failed load must
+        # never remove the prior fundamental snapshot.
         symbol_col = "source_nse_symbol" if key == "_peer" else "nse_symbol"
         unique_symbols = df[symbol_col].dropna().unique()
-        
-        if len(unique_symbols) > 0:
-            symbols_formatted = ", ".join([f"'{s}'" for s in unique_symbols if s])
-            delete_query = f"DELETE FROM `{table_id}` WHERE {symbol_col} IN ({symbols_formatted})"
-            try:
-                client.query(delete_query).result()
-            except Exception:
-                pass # Safe to ignore on first run
-        
-        # 2. APPEND the newly scraped data (Dynamic ALTER enabled)
-        job_config = bigquery.LoadJobConfig(
-            write_disposition="WRITE_APPEND",
-            schema_update_options=[bigquery.SchemaUpdateOption.ALLOW_FIELD_ADDITION]
-        )
-        
+        if len(unique_symbols) == 0:
+            raise ValueError(f"No symbols in {table_name} export")
+        staging_id = f"{table_id}_stage_{uuid.uuid4().hex[:12]}"
         try:
-            job = client.load_table_from_dataframe(df, table_id, job_config=job_config)
+            job = client.load_table_from_dataframe(df, staging_id, job_config=bigquery.LoadJobConfig(write_disposition="WRITE_TRUNCATE"))
             job.result()
+            try:
+                destination = client.get_table(table_id)
+            except NotFound:
+                # First load: copy the staged table only after it is complete.
+                client.copy_table(staging_id, table_id).result()
+            else:
+                staged = client.get_table(staging_id)
+                known = {field.name for field in destination.schema}
+                additions = [field for field in staged.schema if field.name not in known]
+                if additions:
+                    destination.schema = list(destination.schema) + additions
+                    client.update_table(destination, ["schema"])
+                safe_symbols = [str(s).replace("'", "''") for s in unique_symbols if s]
+                symbols_formatted = ", ".join(f"'{s}'" for s in safe_symbols)
+                columns = ", ".join(f"`{col}`" for col in df.columns)
+                client.query(f"BEGIN TRANSACTION; DELETE FROM `{table_id}` WHERE {symbol_col} IN ({symbols_formatted}); INSERT INTO `{table_id}` ({columns}) SELECT {columns} FROM `{staging_id}`; COMMIT TRANSACTION;").result()
             log.info(f"  -> Pushed {len(df)} rows to BQ:{table_name} (Auto-Schema: ON)")
         except Exception as e:
             log.error(f"  X BigQuery Upload failed for {table_name}: {e}")
+            raise
+        finally:
+            client.delete_table(staging_id, not_found_ok=True)
 
 # ═══════════════════════════════════════════════════════════════════════════════
 #  BIGQUERY LOG INTEGRATION
@@ -427,7 +448,7 @@ def batch_scrape(symbols, consolidated=True, delay=REQUEST_DELAY, flush_interval
         for stock in symbols:
             sym = stock["symbol"]
             if sym in existing_status and existing_status[sym].get("status") == "success":
-                if not should_scrape(existing_status[sym].get("last_quarter", "")):
+                if not should_scrape(existing_status[sym].get("last_quarter", ""), existing_status[sym].get("scraped_at")):
                     skipped_count += 1; continue
             remaining.append(stock)
         log.info("Resume Mode: Skipped %d stocks (Up to date). %d remaining.", skipped_count, len(remaining))
@@ -460,14 +481,16 @@ def batch_scrape(symbols, consolidated=True, delay=REQUEST_DELAY, flush_interval
 
         if batch_count >= flush_interval or (i+1) == total:
             log.info("\n>> FLUSHING: %d ok, %d failed to BigQuery (batch #%d)", scraped_count, failed_count, (i+1)//flush_interval+1)
-            flush_log_to_bq(bq_client, status_records)
             if all_data: export_combined_to_bq(all_data, bq_client)
+            flush_log_to_bq(bq_client, status_records)
             status_records, all_data, batch_count = [], {}, 0
             log.info("")
 
         if (i+1) < total: time.sleep(delay)
 
     log.info("\nBATCH COMPLETE — %d succeeded, %d failed out of %d attempted.", scraped_count, failed_count, total)
+    if failed_count > max(10, int(0.10 * total)):
+        raise RuntimeError(f"Fundamentals refresh failed for {failed_count}/{total} attempted stocks")
 
 # ═══════════════════════════════════════════════════════════════════════════════
 #  CLI
@@ -485,6 +508,8 @@ def main():
     bq_client = get_bq_client()
     all_symbols = [{"symbol": s.upper(), "company_name": "", "isin": ""} for s in args.symbols] if args.symbols else fetch_all_symbols(bq_client)
     if args.limit > 0: all_symbols = all_symbols[:args.limit]
+    if not all_symbols:
+        raise RuntimeError("No stock symbols found for fundamentals refresh")
 
     print(f"\n  Stocks Target: {len(all_symbols)} | Mode: {'Standalone' if args.standalone else 'Consolidated'}")
     print(f"  Delay: {args.delay}s | Flush: every {args.flush} | Resume/Quarter Check: {'Off' if args.no_resume else 'On'}\n")

@@ -19,9 +19,12 @@ export const authConfig = {
     },
     async session({ session, token }) {
       if (session.user) {
-        (session.user as any).id = token.id;
-        (session.user as any).role = token.role;
-        (session.user as any).username = token.username;
+        if (typeof token.id !== 'string' || typeof token.username !== 'string') {
+          throw new Error('Session missing identity');
+        }
+        session.user.id = token.id;
+        session.user.role = typeof token.role === 'string' ? token.role : 'user';
+        session.user.username = token.username;
       }
       return session;
     },

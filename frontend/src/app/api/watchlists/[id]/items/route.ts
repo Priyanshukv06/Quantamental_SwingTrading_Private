@@ -12,7 +12,7 @@ export async function GET(request: Request, props: { params: Promise<{ id: strin
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
-    const username = (session.user as any).username;
+    const username = session.user.username;
     const { id } = params;
 
     // Verify ownership
@@ -63,7 +63,7 @@ export async function POST(request: Request, props: { params: Promise<{ id: stri
     const { symbol } = await request.json();
     if (!symbol) return NextResponse.json({ error: 'Symbol required' }, { status: 400 });
 
-    const username = (session.user as any).username;
+    const username = session.user.username;
     const { id } = params;
 
     // Verify ownership
@@ -105,7 +105,7 @@ export async function DELETE(request: Request, props: { params: Promise<{ id: st
     const { symbol } = await request.json();
     if (!symbol) return NextResponse.json({ error: 'Symbol required' }, { status: 400 });
 
-    const username = (session.user as any).username;
+    const username = session.user.username;
     const { id } = params;
 
     const checkUser = await queryBigQuery(

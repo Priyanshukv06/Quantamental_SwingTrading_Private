@@ -4,14 +4,14 @@ import { auth } from '@/lib/auth';
 
 export const dynamic = 'force-dynamic';
 
-export async function GET(request: Request) {
+export async function GET() {
   try {
     const session = await auth();
     if (!session || !session.user) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
-    const username = (session.user as any).username;
+    const username = session.user.username;
 
     const presets = await queryBigQuery(
       `SELECT id, name, filters, FORMAT_TIMESTAMP('%Y-%m-%dT%H:%M:%SZ', created_at) as created_at 
@@ -38,7 +38,7 @@ export async function POST(request: Request) {
     const { name, filters } = await request.json();
     if (!name || !filters) return NextResponse.json({ error: 'Name and filters required' }, { status: 400 });
 
-    const username = (session.user as any).username;
+    const username = session.user.username;
     const id = crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).substring(2, 15);
 
     await queryBigQuery(
@@ -65,7 +65,7 @@ export async function PUT(request: Request) {
     const { id, name, filters } = await request.json();
     if (!id || !name || !filters) return NextResponse.json({ error: 'ID, name, and filters required' }, { status: 400 });
 
-    const username = (session.user as any).username;
+    const username = session.user.username;
 
     await queryBigQuery(
       `UPDATE \`adk-mini-project.user_data.screener_presets\` 
@@ -94,7 +94,7 @@ export async function DELETE(request: Request) {
     
     if (!id) return NextResponse.json({ error: 'Preset ID required' }, { status: 400 });
 
-    const username = (session.user as any).username;
+    const username = session.user.username;
 
     await queryBigQuery(
       `DELETE FROM \`adk-mini-project.user_data.screener_presets\` WHERE id = @id AND username = @username`,

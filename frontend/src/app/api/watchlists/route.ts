@@ -4,14 +4,14 @@ import { auth } from '@/lib/auth';
 
 export const dynamic = 'force-dynamic';
 
-export async function GET(request: Request) {
+export async function GET() {
   try {
     const session = await auth();
     if (!session || !session.user) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
-    const username = (session.user as any).username;
+    const username = session.user.username;
 
     // Fetch all watchlists for the user
     const watchlists = await queryBigQuery(
@@ -37,7 +37,7 @@ export async function POST(request: Request) {
     const { name } = await request.json();
     if (!name) return NextResponse.json({ error: 'Name required' }, { status: 400 });
 
-    const username = (session.user as any).username;
+    const username = session.user.username;
     // Generate simple ID (in production use a real UUID library, but since Node edge doesn't have crypto.randomUUID consistently, we'll make a pseudo-uuid)
     const id = crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).substring(2, 15);
 
