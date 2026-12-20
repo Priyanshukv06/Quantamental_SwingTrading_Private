@@ -4,7 +4,7 @@
 
 [Live terminal](https://quantamental-swing-trading-private.vercel.app/) · [Architecture](docs/ARCHITECTURE.md) · [Modeling and limitations](docs/MODELING.md)
 
-> **Status:** All seven stages were exercised in an isolated Docker build. The weekday Cloud Run release has verified stocks, indices, and technicals; its remaining stages are tracked in the [verification record](docs/VERIFICATION.md). This repository has no trading execution engine or realized-return backtest. Predictions are research outputs, not investment advice.
+> **Status:** All seven stages passed the isolated Docker verification. The released weekday Cloud Run execution completed all six scheduled stages successfully on 20 December 2026; Saturday-only training was verified locally, not in that production run. See the [verification record](docs/VERIFICATION.md). This repository has no trading execution engine or realized-return backtest. Predictions are research outputs, not investment advice.
 
 ## At a glance
 

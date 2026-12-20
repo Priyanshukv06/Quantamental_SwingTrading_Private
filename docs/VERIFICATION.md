@@ -20,8 +20,21 @@ The first automatic regional Cloud Build for commit `bd9102e` succeeded, but its
 
 The follow-up candidate adds an official NSE UDiFF stock-list fallback, unique BigQuery field names for Screener metric collisions, and an official NSE PR board-meeting fallback. With web sources forcibly returning 403 and all writes intercepted, the stock stage prepared **1,536** rows; the earnings stage prepared **143,397 raw** and **102,185 cleaned** rows. A three-company fundamentals run reached its intercepted export paths. Seven local regression tests passed. These tests still do not prove production writes.
 
-## Release gates still requiring observation
+## Released Cloud Run run
 
-- A production build/push/storage peak that remains inside the user's cost constraint.
-- Cloud Run execution and downstream BigQuery results after release.
-- Authenticated UI smoke check with an authorized account and sanitized screenshots.
+The release image `sha256:ee5ccfdac19d2f5e5b404a2bd9e02465122799f2695df3a9fc0e940d240b9154` ran as `quantamental-daily-9khbp` on 20 December 2026. Cloud Run marked the execution **successful** after 1h 4m 54s. All six scheduled weekday stages are `SUCCESS` in `pipeline.execution_log`:
+
+| Stage | Production observation |
+| --- | --- |
+| Stocks | 1,519 equities passed the existing market-cap filter and were written to `stocks.all_listed_stocks`. |
+| Indices | Completed and refreshed 230 NSE/BSE records. |
+| Technicals | Wrote 1,160 price rows and 1,519 refresh logs; 1,518/1,519 symbols were current to the 18 December market date. |
+| Fundamentals | Completed in 3,203 seconds; 1,442 success status rows were recorded on the run date. |
+| Earnings timing | Wrote 140,571 raw notice rows and 101,616 cleaned timing-proxy rows. |
+| Prediction | Wrote 1,294 new or updated predictions and 129,400 SHAP rows. |
+
+Stage 6 (`6_model_train.py`) is scheduled only in the Saturday profile. Its isolated evaluation path passed, but a production Saturday run of this release has not yet been observed. The cloud execution does not prove future source availability or realized trading returns.
+
+The live public demo signed in successfully and returned HTTP 200 for `/api/stocks`, `/api/screener`, and `/api/screener/presets`; its screener displayed 163 results at capture time. [Dashboard](assets/dashboard-screen.png), [screener](assets/screener-screen.png), and [login](assets/login-screen.png) screenshots are dated 20 December 2026.
+
+The registry held one tagged `pipeline:latest` image after cleanup, but reported 717 MB shortly after the release; layer garbage collection is asynchronous. The original Cloud Build cleanup and GCP scheduling settings were preserved. Registry usage and billing should be read from the account's actual Billing report rather than inferred from this point-in-time size.
