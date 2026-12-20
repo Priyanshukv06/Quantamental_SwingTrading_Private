@@ -31,4 +31,6 @@ Run `npm ci` and `npm run dev` from `frontend/`. Set `AUTH_SECRET` and `GCP_PROJ
 
 Checks: `npm run lint`, `npx tsc --noEmit`, and `npm run build`. The Next.js version has local guidance under `node_modules/next/dist/docs/`; consult it before changing framework code.
 
-**Screenshot policy:** Authentication prevents a public visitor from viewing private dashboard data. This documentation uses the verified route/component implementation and deliberately does not include screenshots with private account or market data. Capture sanitized screenshots only from an authorized test account before publishing them.
+## Live demo screens
+
+The [dashboard](assets/dashboard-screen.png), [screener](assets/screener-screen.png), and [sign-in page](assets/login-screen.png) were captured from the public demo flow on 20 December 2026. The demo dashboard and screener API requests returned HTTP 200. Figures in these images are a dated snapshot, not current quotes or investment recommendations.

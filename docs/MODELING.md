@@ -18,6 +18,7 @@ The isolated verification run reported blind-test mean absolute errors of **0.13
 - Chronological splitting reduces one class of look-ahead error. The upstream BigQuery feature-view SQL is not versioned here, so point-in-time feature availability cannot be fully audited from this repository alone.
 - The universe is built from current public listings; historical delistings and survivorship effects are not established as handled.
 - Prediction coverage depends on earnings and fundamentals availability. A quarter with a small set of available companies should not be presented as full-market coverage.
+- The earnings stage uses board-meeting notices as a timing proxy and fills missing dates with defaults. Those dates are not independently verified result-filing dates.
 - Source outages, missing prices, and model drift can affect results after deployment.
 
 See [pipeline](PIPELINE.md) and [verification](VERIFICATION.md) for implementation scope.

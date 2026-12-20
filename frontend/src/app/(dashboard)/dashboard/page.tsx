@@ -53,7 +53,7 @@ export default function DashboardPage() {
     <div className={`fade-in ${styles.page}`}>
       <div className={styles.pageHeader}>
         <h1>Dashboard</h1>
-        <p className="text-secondary">ML-powered stock predictions · Updated daily at 8:00 AM IST</p>
+        <p className="text-secondary">ML-powered stock predictions · Refreshed after pipeline runs</p>
       </div>
 
       {/* Stats Cards */}

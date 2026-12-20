@@ -14,6 +14,8 @@
 
 The committed `cloudbuild.yaml` builds `pipeline:latest`, pushes it to `asia-south1-docker.pkg.dev/adk-mini-project/quantamental`, deletes old untagged versions, updates `quantamental-daily` in `asia-south1`, and starts one run. This behavior is intentionally documented, not altered. The update and execution affect production data.
 
+The configured Cloud Scheduler job `quantamental-trigger` runs at `0 1 * * 2-6` in `Asia/Kolkata`: 01:00 IST Tuesday through Saturday. The Saturday profile also evaluates models; the weekday profile does not run stage 6.
+
 The Cloud Build trigger is external to this repository and configured in **`asia-south1`**. It watches `main` and includes `*.py`, `requirements.txt`, `Dockerfile`, and `cloudbuild.yaml`; a documentation-only push does not match those file filters. Inspect it with `gcloud builds triggers list --region=asia-south1` (the default/global listing will miss it). Vercel Git deployment is a separate external setting.
 
 Before a manual `gcloud builds submit`, check:

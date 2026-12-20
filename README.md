@@ -4,7 +4,7 @@
 
 [Live terminal](https://quantamental-swing-trading-private.vercel.app/) · [Architecture](docs/ARCHITECTURE.md) · [Modeling and limitations](docs/MODELING.md)
 
-> **Status:** The seven stages were exercised in an isolated Docker build against public sources and read-only BigQuery data. All cloud writes were intercepted during verification. This repository has no trading execution engine or realized-return backtest. Predictions are research outputs, not investment advice.
+> **Status:** All seven stages were exercised in an isolated Docker build. The weekday Cloud Run release has verified stocks, indices, and technicals; its remaining stages are tracked in the [verification record](docs/VERIFICATION.md). This repository has no trading execution engine or realized-return backtest. Predictions are research outputs, not investment advice.
 
 ## At a glance
 
@@ -29,7 +29,7 @@ flowchart LR
     H[Cloud Build release] --> G
 ```
 
-`orchestrator.py` runs stages 1–5 and 7 in its daily profile; its Saturday profile also runs stage 6. It records per-stage results in `pipeline.execution_log`. The `asia-south1` Cloud Build trigger is configured outside this repository for `main` pushes that change Python files, `requirements.txt`, `Dockerfile`, or `cloudbuild.yaml`. Scheduler settings also live in GCP.
+`orchestrator.py` runs stages 1–5 and 7 in its daily profile; its Saturday profile also runs stage 6. It records per-stage results in `pipeline.execution_log`. The `asia-south1` Cloud Build trigger is configured outside this repository for `main` pushes that change Python files, `requirements.txt`, `Dockerfile`, or `cloudbuild.yaml`. Cloud Scheduler runs the job at **01:00 IST, Tuesday–Saturday**; stage 6 runs on Saturday.
 
 | Stage | Script | Purpose |
 | --- | --- | --- |
@@ -37,7 +37,7 @@ flowchart LR
 | 2 | `2_fetch_indices.py` | Refresh NSE/BSE index instruments in `stocks.indices`. |
 | 3 | `3_fetch_technicals.py` | Update stock price history and refresh logs; downstream BigQuery views calculate technical and ranking inputs. |
 | 4 | `4_fetch_fundamentals.py` | Parse company statements into `fundamentals`. |
-| 5 | `5_fetch_and_clean_earnings.py` | Collect and normalize earnings and board meeting records. |
+| 5 | `5_fetch_and_clean_earnings.py` | Collect NSE board-meeting notices and derive quarter-level timing proxies. |
 | 6 | `6_model_train.py` | Evaluate models chronologically; write metrics and upload plots. |
 | 7 | `7_model_prediction.py` | Fit on concluded quarters; predict the latest quarter; write changed predictions and SHAP explanations. |
 
@@ -45,11 +45,19 @@ Details: [pipeline and sources](docs/PIPELINE.md), [architecture](docs/ARCHITECT
 
 ## Terminal tour
 
-The terminal is access controlled. These screens are implemented in `frontend/src/app/(dashboard)`:
+The terminal is access controlled. The images below were captured from the public demo account on 20 December 2026; numbers change as pipeline runs complete. These screens are implemented in `frontend/src/app/(dashboard)`:
+
+![Live demo dashboard with summary cards and ranked picks](docs/assets/dashboard-screen.png)
+
+![Live demo screener with prediction, risk, and sector controls](docs/assets/screener-screen.png)
+
+![Live sign-in screen with a demo-account option](docs/assets/login-screen.png)
+
+The compact map below shows the navigation and the relationship between filters and results:
 
 ![Illustrative terminal screen map showing navigation, summary cards, screener filters, and results](docs/assets/terminal-screen-map.svg)
 
-*Illustrative component map based on the implemented UI; private account data and live predictions are intentionally omitted.*
+*Illustrative component map; the preceding screenshots show actual public demo pages.*
 
 | Screen | What you can do |
 | --- | --- |
